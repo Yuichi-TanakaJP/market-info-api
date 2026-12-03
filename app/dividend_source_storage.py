@@ -14,6 +14,7 @@ from app import config
 # cancelled. Hold this process-local slot inside the worker until all I/O closes.
 _READ_SLOT = threading.BoundedSemaphore(1)
 _EDINET_READ_SLOT = threading.BoundedSemaphore(1)
+_SHIKIHO_READ_SLOT = threading.BoundedSemaphore(2)
 READ_BUDGET_SECONDS = 30
 AVAILABLE_CHUNK_BYTES = 64 * 1024
 
@@ -138,3 +139,21 @@ def _read_edinet_sync(key: str, limit: int) -> bytes:
 
 async def read_edinet_bytes(key: str, limit: int) -> bytes:
     return await asyncio.to_thread(_read_edinet_sync, key, limit)
+
+
+def _read_shikiho_sync(key: str, limit: int) -> bytes:
+    if not _SHIKIHO_READ_SLOT.acquire(blocking=False):
+        raise RuntimeError("private Shikiho reader is busy")
+    try:
+        values = {name: getattr(config, f"SHIKIHO_PRIVATE_R2_{name}") for name in (
+            "BUCKET", "ENDPOINT", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY"
+        )}
+        if not re.fullmatch(r"https://[a-f0-9]{32}(?:\.(?:eu|fedramp))?\.r2\.cloudflarestorage\.com", values["ENDPOINT"]):
+            raise ValueError("invalid Shikiho R2 endpoint")
+        return _read_claimed(key, limit, available_chunks=True, private_config=(values, "auto"))
+    finally:
+        _SHIKIHO_READ_SLOT.release()
+
+
+async def read_shikiho_bytes(key: str, limit: int) -> bytes:
+    return await asyncio.to_thread(_read_shikiho_sync, key, limit)
