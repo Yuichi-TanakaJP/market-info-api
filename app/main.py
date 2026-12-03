@@ -10,6 +10,7 @@ from app.tdnet_cache_policy import TDNET_HTTP_CACHE_CONTROL, TDNET_MUTABLE_API_P
 from app.routers import (
     credit_history,
     dividend_sources,
+    shikiho,
     tdnet_source_originals,
     yutai_comparisons,
     yutai_normalized,
@@ -121,6 +122,8 @@ app = FastAPI(
 @app.middleware("http")
 async def observation_cache_headers(request, call_next):
     response = await call_next(request)
+    if request.url.path.startswith("/private/shikiho/"):
+        response.headers["Cache-Control"] = "private, no-store"
     if request.url.path in {"/private/yutai/comparisons", "/private/yutai/normalized"} or request.url.path.startswith(("/private/credit-inventory/", "/private/tdnet/dividend-sources/", "/private/tdnet/source-originals/", "/private/edinet/financials/", "/private/yutai/comparisons/", "/private/yutai/normalized/")):
         response.headers["Cache-Control"] = "private, no-store"
     if request.url.path.startswith(stock_prices.ROUTE_PREFIX + "/"):
@@ -165,6 +168,7 @@ app.include_router(theme_references.router)
 app.include_router(credit_history.router)
 
 app.include_router(dividend_sources.router)
+app.include_router(shikiho.router)
 app.include_router(tdnet_source_originals.router)
 
 app.include_router(yutai_comparisons.router)

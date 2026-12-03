@@ -888,3 +888,7 @@ indexは公開物の参照契約であり、原資料の真正性そのものを
 | `/private/edinet/financials/{doc_id}/{artifact_sha256}` | 不変。Market Infoの期間統合済み成果物から版を選択 | HTTP private, no-store |
 
 専用Bearerを使用。EDINET_FINANCIAL_API_KEY、EDINET_FINANCIAL_PRIVATE_ENDPOINT、EDINET_FINANCIAL_PRIVATE_ACCESS_KEY_ID、EDINET_FINANCIAL_PRIVATE_SECRET_ACCESS_KEY をサーバー側に設定する。R2認証は mini-tools-private のObject Read onlyを使用する。入力はdocIDとSHA-256のみ。400は入力不正、401は認証不正、404は指定版不在またはdocID不一致、503は未設定・上流障害・検証失敗。404は該当年度の財務データが存在しないことを意味しない。
+## 四季報の非公開読み出し
+
+`GET /private/shikiho/{code}` は `SHIKIHO_API_KEY` のBearer認証で、銘柄コードに対応する `shikiho/by-code/<code>/latest.json` だけを読む。保存先は `SHIKIHO_PRIVATE_R2_BUCKET` と `SHIKIHO_PRIVATE_R2_ENDPOINT`、読み取り専用認証は同接頭辞の `ACCESS_KEY_ID` と `SECRET_ACCESS_KEY` で設定する。
+未保存は404、認証・保存先・保存データに問題がある場合は401または503。レスポンスは `Cache-Control: private, no-store`。
