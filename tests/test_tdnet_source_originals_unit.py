@@ -342,3 +342,45 @@ def test_fast_content_read_still_requires_exact_pinned_sha(saved, monkeypatch):
         response = client.get(path + "/content", headers=AUTH)
     assert response.status_code == 503
     assert fast_reads == [key]
+
+
+def test_financial_observations_pass_through_and_fail_closed(saved):
+    data, record, _, path, objects, reads = saved
+    pin = digest(record)
+    versioned = path + "/financial-observations/1"
+    batch = {
+        "schema_version": "tdnet-financial-observation-batch-v1",
+        "extractor_version": "1",
+        "security_code": data["security_code"],
+        "disclosure_id": data["disclosure_id"],
+        "published_at": data["disclosure_date"] + "T15:00:00+09:00",
+        "publication_time_basis": "caller_supplied",
+        "official_url": data["official_url"],
+        "content_sha256": data["content_sha256"],
+        "record_sha256": pin,
+        "member": "entry.htm",
+        "observations": [{"metric": "revenue", "amount": {"point": "123"}}],
+        "issues": [],
+        "dividend_status": "no_supported_facts",
+    }
+    key = (
+        f"tdnet/financial-observations/v1/{data['security_code']}/{data['disclosure_id']}/"
+        f"{data['content_sha256']}/1.json"
+    )
+    body = canonical_bytes(batch)
+    with TestClient(app) as c:
+        assert c.get(versioned).status_code == 401
+        assert not reads
+        assert c.get(versioned, headers=AUTH).status_code == 404
+        objects[key] = body
+        response = c.get(versioned, headers=AUTH)
+        assert response.status_code == 200
+        assert response.content == body
+        assert response.headers["x-content-sha256"] == digest(body)
+        assert response.headers["x-source-record-sha256"] == pin
+        assert response.headers["cache-control"] == "private, no-store"
+        assert (
+            c.get(path + "/financial-observations/01", headers=AUTH).status_code == 400
+        )
+        objects[key] = canonical_bytes(batch | {"record_sha256": "0" * 64})
+        assert c.get(versioned, headers=AUTH).status_code == 503
