@@ -235,3 +235,38 @@ async def financial_observations(
             "X-Source-Record-SHA256": record_sha256,
         },
     )
+
+
+@router.get(
+    "/financial-lineage/{security_code}/{notice_id}/{sha256}",
+    dependencies=[Depends(require_key)],
+    response_class=Response,
+)
+async def financial_lineage(security_code: str, notice_id: str, sha256: str):
+    """Read one pinned, reviewed relationship from private storage."""
+    selector(security_code, notice_id, sha256)
+    async with _gate:
+        try:
+            body = await storage.read_bytes(
+                f"tdnet/financial-lineage/v1/{security_code}/{notice_id}/{sha256}.json",
+                8192,
+            )
+            packet = parse_object(body, 8192)
+            if (
+                digest(body) != sha256
+                or canonical_bytes(packet) != body
+                or packet.get("schema_version") != "tdnet-financial-lineage-v1"
+                or packet.get("security_code") != security_code
+                or packet.get("notice_id") != notice_id
+            ):
+                raise ValueError("financial lineage binding mismatch")
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "NoSuchKey":
+                raise error(404, "financial lineage is not saved") from exc
+            raise error(503, "financial lineage storage unavailable") from exc
+        except Exception as exc:
+            raise error(503, "financial lineage unavailable or invalid") from exc
+    return Response(
+        body, media_type="application/json",
+        headers=_HEADERS | {"X-Content-SHA256": sha256},
+    )

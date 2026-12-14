@@ -384,3 +384,27 @@ def test_financial_observations_pass_through_and_fail_closed(saved):
         )
         objects[key] = canonical_bytes(batch | {"record_sha256": "0" * 64})
         assert c.get(versioned, headers=AUTH).status_code == 503
+
+
+def test_private_financial_lineage_is_authenticated_and_pinned(saved):
+    _, _, _, _, objects, reads = saved
+    code = "3808"
+    notice = "140120261111573873"
+    body = canonical_bytes({
+        "schema_version": "tdnet-financial-lineage-v1",
+        "security_code": code,
+        "notice_id": notice,
+    })
+    pin = digest(body)
+    key = f"tdnet/financial-lineage/v1/{code}/{notice}/{pin}.json"
+    path = f"/private/tdnet/source-originals/financial-lineage/{code}/{notice}/{pin}"
+    objects[key] = body
+    with TestClient(app) as client:
+        assert client.get(path).status_code in (401, 403)
+        assert not reads
+        response = client.get(path, headers=AUTH)
+        assert response.status_code == 200
+        assert response.content == body
+        assert response.headers["X-Content-SHA256"] == pin
+        objects[key] = b"{}"
+        assert client.get(path, headers=AUTH).status_code == 503
