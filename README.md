@@ -211,8 +211,10 @@ TTL 設計ルールの詳細は [`docs/api-contract.md`](docs/api-contract.md) �
 
 `/references` は manifest が 6 時間の server cache、generation index / detail が 24 時間の内部 cache、公開 HTTP は `max-age=300`。
 
-Private inventory history: `GET /private/credit-inventory/history` extracts
-explicit broker/codes/start/end requests with generation-pinned pagination.
+Private inventory history: `GET /private/credit-inventory/history` returns
+daily observations with generation-pinned pagination.
+`POST /private/credit-inventory/history/coverage` collects both brokers'
+observed dates and latest slots for up to 250 codes in one generation.
 Requires dedicated `CREDIT_HISTORY_API_KEY` and `CREDIT_HISTORY_PRIVATE_*`
 storage settings; absent settings fail closed. Existing public credit endpoints
 are unchanged. Implementation is not production/source-rights acceptance.

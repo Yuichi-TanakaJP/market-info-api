@@ -1040,6 +1040,17 @@ Cache: private,no-store; no monthly body cache. Authentication, private-bucket
 configuration and live source rights must be verified before rollout. See the
 private-history contract and `/docs` response models for full field definitions.
 
+```sh
+curl "$API_BASE/private/credit-inventory/history/coverage" \
+  --header "Authorization: Bearer $CREDIT_HISTORY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{"codes":["2730","367A"],"start":"2026-09-01","end":"2026-09-30"}'
+```
+
+The response includes `generation` and `brokers` for Nikko and SBI. Each broker
+reports observed dates, missing months, and the requested codes with their
+source row counts and slots from the latest observed snapshot.
+
 ## 保存済み配当sourceを銘柄指定で読む
 
 Stock Notesバックエンド専用Bearerでmanifestを取得し、各entryのID/SHAで

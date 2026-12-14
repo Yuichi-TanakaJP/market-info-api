@@ -138,6 +138,37 @@ def test_builder_shape_zero_unknown_restock_and_gaps(setup):
     assert len(response.content) <= router.MAX_RESPONSE_BYTES
 
 
+def test_cohort_coverage_reads_one_generation_and_one_month_object(setup):
+    client, _, _, calls, generation = setup
+    codes = ["2730", *(str(code) for code in range(1000, 1234))]
+    request = {"codes": codes, "start": "2026-09-01", "end": "2026-09-30"}
+    headers = {"Authorization": "Bearer test-only-owner-key"}
+    response = client.post("/private/credit-inventory/history/coverage", json=request, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.headers["Cache-Control"] == "private, no-store"
+    data = response.json()
+    assert data["generation"] == generation
+    assert len(calls) == 3  # one mutable manifest, one pinned manifest and one artifact
+    nikko = data["brokers"]["smbc_nikko"]
+    sbi = data["brokers"]["sbi"]
+    assert [s["code"] for s in nikko["stocks"]] == sorted(codes)
+    assert nikko["stocks"][0]["source_row_count"] == 0
+    assert nikko["stocks"][0]["latest"]["record"] is None
+    assert sbi["missing_months"] == ["2026-09"]
+    assert all(stock["latest"] is None for stock in sbi["stocks"])
+    raw = get(client).json()["observations"]
+    assert nikko["stocks"][-1] == {
+        "code": "2730", "source_row_count": len(raw), "latest": raw[-1],
+    }
+    calls.clear()
+    assert client.post("/private/credit-inventory/history/coverage", json=request).status_code == 401
+    assert client.post(
+        "/private/credit-inventory/history/coverage",
+        json={**request, "codes": ["2730", "2730"]}, headers=headers,
+    ).status_code == 422
+    assert calls == []
+
+
 def test_generation_pinned_pages_even_when_latest_changes(setup):
     client, payload, objects, calls, old_generation = setup
     codes = [f"{1000 + i}" for i in range(20)]

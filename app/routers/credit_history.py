@@ -35,6 +35,7 @@ router = APIRouter(
 _bearer = HTTPBearer(auto_error=False)
 _gate = asyncio.Semaphore(1)
 MAX_RESPONSE_BYTES = 256 * 1024
+MAX_COVERAGE_BYTES = 8 * 1024 * 1024
 MAX_ROWS = 100
 
 
@@ -86,6 +87,34 @@ class HistoryPage(WireModel):
     complete: bool
     next_cursor: str | None
     live_executability_confirmed: Literal[False] = False
+
+
+class CoverageRequest(WireModel):
+    codes: list[Annotated[str, Field(pattern=r"^[0-9A-Z]{4,5}$")]] = Field(
+        min_length=1, max_length=250
+    )
+    start: Annotated[str, Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+    end: Annotated[str, Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
+
+
+class CoverageStock(WireModel):
+    code: str
+    source_row_count: int
+    latest: Observation | None
+
+
+class BrokerCoverage(WireModel):
+    missing_months: list[str]
+    observed_dates: list[str]
+    stocks: list[CoverageStock]
+
+
+class HistoryCoverage(WireModel):
+    schema: Literal["credit-inventory-history-coverage-v1"]
+    generation: str
+    start: str
+    end: str
+    brokers: dict[Literal["smbc_nikko", "sbi"], BrokerCoverage]
 
 
 def _token(value):
@@ -150,23 +179,7 @@ async def _page(broker, codes, start, end, cursor):
     if position and position["query"] != query:
         raise error(400, "cursor does not match request")
     generation = position["generation"] if position else None
-    manifest_key = (
-        f"{PREFIX}/generations/{generation}.json"
-        if generation
-        else f"{PREFIX}/manifest.json"
-    )
-    raw = await credit_history_storage.read_bytes(manifest_key, MAX_MANIFEST_BYTES)
-    if generation and digest(raw) != generation:
-        raise ValueError("generation digest mismatch")
-    manifest = Manifest.model_validate_json(raw)
-    generation = digest(raw)
-    # The first request also verifies that its fixed generation exists.
-    if not position:
-        pinned = await credit_history_storage.read_bytes(
-            f"{PREFIX}/generations/{generation}.json", MAX_MANIFEST_BYTES
-        )
-        if pinned != raw:
-            raise ValueError("generation unavailable")
+    manifest, generation = await _read_manifest(generation)
     months = _months(start, end)
     entries = {
         e.month: e for e in manifest.entries if e.broker == broker and e.month in months
@@ -195,16 +208,7 @@ async def _page(broker, codes, start, end, cursor):
     if not available:
         return result
     entry = available[month_index]
-    body = await credit_history_storage.read_bytes(entry.key, entry.bytes)
-    if len(body) != entry.bytes or digest(body) != entry.sha256:
-        raise ValueError("artifact integrity mismatch")
-    artifact = DailyArtifact.model_validate_json(body)
-    if (
-        artifact.broker != broker
-        or artifact.month != entry.month
-        or artifact.observed_dates != entry.observed_dates
-    ):
-        raise ValueError("artifact identity mismatch")
+    artifact = await _read_artifact(entry)
     result["page_month"] = entry.month
     slots = [
         (s, c)
@@ -216,10 +220,7 @@ async def _page(broker, codes, start, end, cursor):
         raise error(400, "cursor offset out of range")
     next_offset = offset
     for snapshot, code in slots[offset:]:
-        row = snapshot.model_dump(exclude={"by_code", "record_count"})
-        record = snapshot.by_code.get(code)
-        row.update(code=code, record=None if record is None else record.model_dump())
-        # Reserve enough room for the longest cursor and response metadata.
+        row = _observation(snapshot, code)
         candidate = result["observations"] + [row]
         if (
             len(candidate) > MAX_ROWS
@@ -246,6 +247,113 @@ async def _page(broker, codes, start, end, cursor):
     if len(canonical(result)) > MAX_RESPONSE_BYTES:
         raise ValueError("response exceeds size limit")
     return result
+
+
+async def _read_manifest(generation):
+    pinned_request = generation is not None
+    manifest_key = (
+        f"{PREFIX}/generations/{generation}.json"
+        if generation
+        else f"{PREFIX}/manifest.json"
+    )
+    raw = await credit_history_storage.read_bytes(manifest_key, MAX_MANIFEST_BYTES)
+    if generation and digest(raw) != generation:
+        raise ValueError("generation digest mismatch")
+    manifest = Manifest.model_validate_json(raw)
+    generation = digest(raw)
+    if not pinned_request:
+        pinned = await credit_history_storage.read_bytes(
+            f"{PREFIX}/generations/{generation}.json", MAX_MANIFEST_BYTES
+        )
+        if pinned != raw:
+            raise ValueError("generation unavailable")
+    return manifest, generation
+
+
+async def _read_artifact(entry):
+    body = await credit_history_storage.read_bytes(entry.key, entry.bytes)
+    if len(body) != entry.bytes or digest(body) != entry.sha256:
+        raise ValueError("artifact integrity mismatch")
+    artifact = DailyArtifact.model_validate_json(body)
+    if (
+        artifact.broker != entry.broker
+        or artifact.month != entry.month
+        or artifact.observed_dates != entry.observed_dates
+    ):
+        raise ValueError("artifact identity mismatch")
+    return artifact
+
+
+def _observation(snapshot, code):
+    row = snapshot.model_dump(exclude={"by_code", "record_count"})
+    record = snapshot.by_code.get(code)
+    return {**row, "code": code, "record": None if record is None else record.model_dump()}
+
+
+async def _coverage(request, start, end):
+    manifest, generation = await _read_manifest(None)
+    months = _months(start, end)
+    entries = {(entry.broker, entry.month): entry for entry in manifest.entries}
+    brokers = {}
+    for broker in ("smbc_nikko", "sbi"):
+        counts = dict.fromkeys(sorted(request.codes), 0)
+        missing, observed = [], []
+        latest_rows = {}
+        for month in months:
+            entry = entries.get((broker, month))
+            if entry is None:
+                missing.append(month)
+                continue
+            artifact = await _read_artifact(entry)
+            newest = None
+            for snapshot in artifact.snapshots:
+                if request.start <= snapshot.observed_date <= request.end:
+                    observed.append(snapshot.observed_date)
+                    for code in counts:
+                        counts[code] += code in snapshot.by_code
+                    newest = snapshot
+            if newest is not None:
+                latest_rows = {code: _observation(newest, code) for code in counts}
+            del newest, snapshot
+            del artifact
+        brokers[broker] = {
+            "missing_months": missing,
+            "observed_dates": observed,
+            "stocks": [
+                {"code": code, "source_row_count": count, "latest": latest_rows.get(code)}
+                for code, count in counts.items()
+            ],
+        }
+    return {
+        "schema": "credit-inventory-history-coverage-v1", "generation": generation,
+        "start": request.start, "end": request.end, "brokers": brokers,
+    }
+
+
+@router.post(
+    "/history/coverage",
+    response_model=HistoryCoverage,
+    dependencies=[Depends(require_key)],
+    summary="Read monthly quality inputs for up to 250 codes under one inventory generation",
+)
+async def history_coverage(request: CoverageRequest, response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        start, end = date.fromisoformat(request.start), date.fromisoformat(request.end)
+    except ValueError:
+        raise error(422, "invalid date range") from None
+    if not 0 <= (end - start).days < 31 or len(set(request.codes)) != len(request.codes):
+        raise error(422, "invalid coverage dates or duplicate codes")
+    try:
+        async with _gate:
+            result = await _coverage(request, start, end)
+            if len(canonical(result)) > MAX_COVERAGE_BYTES:
+                raise ValueError("coverage response exceeds size limit")
+            return result
+    except RuntimeError:
+        raise error(503, "private credit history storage is not configured") from None
+    except (ClientError, ValueError):
+        raise error(502, "invalid or unavailable private credit history") from None
 
 
 @router.get(
