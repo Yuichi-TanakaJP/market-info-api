@@ -390,11 +390,13 @@ def test_private_financial_lineage_is_authenticated_and_pinned(saved):
     _, _, _, _, objects, reads = saved
     code = "3808"
     notice = "140120261111573873"
-    body = canonical_bytes({
-        "schema_version": "tdnet-financial-lineage-v1",
-        "security_code": code,
-        "notice_id": notice,
-    })
+    body = canonical_bytes(
+        {
+            "schema_version": "tdnet-financial-lineage-v1",
+            "security_code": code,
+            "notice_id": notice,
+        }
+    )
     pin = digest(body)
     key = f"tdnet/financial-lineage/v1/{code}/{notice}/{pin}.json"
     path = f"/private/tdnet/source-originals/financial-lineage/{code}/{notice}/{pin}"
@@ -415,7 +417,12 @@ def test_reviewed_day_is_private_and_dated(saved):
     day = "2026-12-16"
     key = f"tdnet/financial-lineage/v1/reviewed-days/{day}.json"
     path = f"/private/tdnet/source-originals/financial-reviewed-days/{day}"
-    packet = {"schema_version": "tdnet-financial-reviewed-day-v1", "date": day, "entries": []}
+    packet = {
+        "schema_version": "tdnet-financial-reviewed-day-v1",
+        "inventory_sha256": "a" * 64,
+        "date": day,
+        "entries": [],
+    }
     body = canonical_bytes(packet)
     with TestClient(app) as client:
         assert client.get(path).status_code in (401, 403)

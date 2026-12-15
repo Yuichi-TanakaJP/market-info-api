@@ -267,7 +267,8 @@ async def financial_lineage(security_code: str, notice_id: str, sha256: str):
         except Exception as exc:
             raise error(503, "financial lineage unavailable or invalid") from exc
     return Response(
-        body, media_type="application/json",
+        body,
+        media_type="application/json",
         headers=_HEADERS | {"X-Content-SHA256": sha256},
     )
 
@@ -290,6 +291,9 @@ async def financial_reviewed_day(day: date):
             if (
                 packet.get("schema_version") != "tdnet-financial-reviewed-day-v1"
                 or packet.get("date") != day_key
+                or not re.fullmatch(
+                    r"[0-9a-f]{64}", str(packet.get("inventory_sha256", ""))
+                )
                 or not isinstance(packet.get("entries"), list)
                 or len(packet["entries"]) > 500
                 or canonical_bytes(packet) != body
@@ -302,6 +306,7 @@ async def financial_reviewed_day(day: date):
         except Exception as exc:
             raise error(503, "financial reviewed day unavailable or invalid") from exc
     return Response(
-        body, media_type="application/json",
+        body,
+        media_type="application/json",
         headers=_HEADERS | {"X-Content-SHA256": digest(body)},
     )
