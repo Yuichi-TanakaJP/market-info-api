@@ -412,14 +412,20 @@ def test_private_financial_lineage_is_authenticated_and_pinned(saved):
         assert client.get(path, headers=AUTH).status_code == 503
 
 
-def test_reviewed_day_is_private_and_dated(saved):
+def test_reviewed_day_is_private_and_dated(saved, monkeypatch):
     _, _, _, _, objects, reads = saved
     day = "2026-12-16"
     key = f"tdnet/financial-lineage/v1/reviewed-days/{day}.json"
     path = f"/private/tdnet/source-originals/financial-reviewed-days/{day}"
+    inventory = {"target_date": day, "items": []}
+
+    async def current_inventory(*args):
+        return inventory
+
+    monkeypatch.setattr(mod, "get_disclosures_by_date", current_inventory)
     packet = {
         "schema_version": "tdnet-financial-reviewed-day-v1",
-        "inventory_sha256": "a" * 64,
+        "inventory_sha256": digest(canonical_bytes(inventory)),
         "date": day,
         "entries": [],
     }
@@ -432,5 +438,7 @@ def test_reviewed_day_is_private_and_dated(saved):
         response = client.get(path, headers=AUTH)
         assert response.content == body
         assert response.headers["X-Content-SHA256"] == digest(body)
+        inventory["items"] = [{"title": "updated inventory"}]
+        assert client.get(path, headers=AUTH).status_code == 409
         objects[key] = canonical_bytes(packet | {"date": "2026-12-15"})
         assert client.get(path, headers=AUTH).status_code == 503

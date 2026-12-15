@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from app import dividend_source_storage as storage
 from app.dividend_source_wire import parse_object
 from app.routers.dividend_sources import require_key
+from app.routers.tdnet import get_disclosures_by_date
 from app.tdnet_source_original import (
     MAX_RECORD_BYTES,
     PREFIX,
@@ -299,10 +300,18 @@ async def financial_reviewed_day(day: date):
                 or canonical_bytes(packet) != body
             ):
                 raise ValueError("reviewed day binding mismatch")
+            current_inventory = await get_disclosures_by_date(day_key, Response())
+            if (
+                current_inventory.get("target_date") != day_key
+                or digest(canonical_bytes(current_inventory)) != packet["inventory_sha256"]
+            ):
+                raise error(409, "reviewed day inventory has changed")
         except ClientError as exc:
             if exc.response.get("Error", {}).get("Code") == "NoSuchKey":
                 raise error(404, "financial reviewed day is not saved") from exc
             raise error(503, "financial reviewed day storage unavailable") from exc
+        except HTTPException:
+            raise
         except Exception as exc:
             raise error(503, "financial reviewed day unavailable or invalid") from exc
     return Response(
