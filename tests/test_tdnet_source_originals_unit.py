@@ -408,3 +408,22 @@ def test_private_financial_lineage_is_authenticated_and_pinned(saved):
         assert response.headers["X-Content-SHA256"] == pin
         objects[key] = b"{}"
         assert client.get(path, headers=AUTH).status_code == 503
+
+
+def test_reviewed_day_is_private_and_dated(saved):
+    _, _, _, _, objects, reads = saved
+    day = "2026-12-16"
+    key = f"tdnet/financial-lineage/v1/reviewed-days/{day}.json"
+    path = f"/private/tdnet/source-originals/financial-reviewed-days/{day}"
+    packet = {"schema_version": "tdnet-financial-reviewed-day-v1", "date": day, "entries": []}
+    body = canonical_bytes(packet)
+    with TestClient(app) as client:
+        assert client.get(path).status_code in (401, 403)
+        assert not reads
+        assert client.get(path, headers=AUTH).status_code == 404
+        objects[key] = body
+        response = client.get(path, headers=AUTH)
+        assert response.content == body
+        assert response.headers["X-Content-SHA256"] == digest(body)
+        objects[key] = canonical_bytes(packet | {"date": "2026-12-15"})
+        assert client.get(path, headers=AUTH).status_code == 503

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -269,4 +269,39 @@ async def financial_lineage(security_code: str, notice_id: str, sha256: str):
     return Response(
         body, media_type="application/json",
         headers=_HEADERS | {"X-Content-SHA256": sha256},
+    )
+
+
+@router.get(
+    "/financial-reviewed-days/{day}",
+    dependencies=[Depends(require_key)],
+    response_class=Response,
+)
+async def financial_reviewed_day(day: date):
+    """Return the immutable private delivery for one review day."""
+    day_key = day.isoformat()
+    async with _gate:
+        try:
+            body = await storage.read_bytes(
+                f"tdnet/financial-lineage/v1/reviewed-days/{day_key}.json",
+                256 * 1024,
+            )
+            packet = parse_object(body, 256 * 1024)
+            if (
+                packet.get("schema_version") != "tdnet-financial-reviewed-day-v1"
+                or packet.get("date") != day_key
+                or not isinstance(packet.get("entries"), list)
+                or len(packet["entries"]) > 500
+                or canonical_bytes(packet) != body
+            ):
+                raise ValueError("reviewed day binding mismatch")
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "NoSuchKey":
+                raise error(404, "financial reviewed day is not saved") from exc
+            raise error(503, "financial reviewed day storage unavailable") from exc
+        except Exception as exc:
+            raise error(503, "financial reviewed day unavailable or invalid") from exc
+    return Response(
+        body, media_type="application/json",
+        headers=_HEADERS | {"X-Content-SHA256": digest(body)},
     )
