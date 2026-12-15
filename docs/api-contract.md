@@ -838,7 +838,7 @@ Update unit is an immutable explicitly pinned release, no TTL/current inference.
 
 ## Private TDnet original archive
 
-既存 `DIVIDEND_SOURCE_API_KEY` と `DIVIDEND_SOURCE_PRIVATE_*` の認証・保存先を再利用します。この鍵の読取範囲に保存済みZIP/PDF原本が追加されます。新しい資格情報・公式サイト取得・writer・一覧探索は追加しません。明示されたcode/id/record SHAだけを読みます。recordは最大16KiBの厳格canonical JSON。contentはZIP4MiB/PDF8MiB以下でSHA・長さ・magicを検証します。取得の真正性や財務内容の検証ではありません。認証をselector検証とstorageより先に行い、401は認証不一致、400はselector不正、404はrecord未保存、503は認証未設定・読取不能・破損（record保存済みで原本blob欠落も含む）です。すべてprivate,no-store。成功応答はattachment/nosniff、record/content各digestはX-Content-SHA256、contentはX-Source-Record-SHA256も返します。既存source V1と別prefix tdnet/source-original/v1、mutable latestやmanifestはありません。
+既存 `DIVIDEND_SOURCE_API_KEY` と `DIVIDEND_SOURCE_PRIVATE_*` の認証・保存先を再利用します。この鍵の読取範囲に保存済みZIP/PDF原本が追加されます。新しい資格情報・公式サイト取得・writer・一覧探索は追加しません。明示されたcode/id/record SHAだけを読みます。recordは最大16KiBの厳格canonical JSON。contentはZIP4MiB/PDF16MiB以下でSHA・長さ・magicを検証します。取得の真正性や財務内容の検証ではありません。認証をselector検証とstorageより先に行い、401は認証不一致、400はselector不正、404はrecord未保存、503は認証未設定・読取不能・破損（record保存済みで原本blob欠落も含む）です。すべてprivate,no-store。成功応答はattachment/nosniff、record/content各digestはX-Content-SHA256、contentはX-Source-Record-SHA256も返します。既存source V1と別prefix tdnet/source-original/v1、mutable latestやmanifestはありません。
 
 
 ### Original reference resolution
