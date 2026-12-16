@@ -1188,3 +1188,13 @@ curl -H "Authorization: Bearer $STOCK_PRICES_API_KEY" \
 
 `records: []` は保存済みスナップショットに指定コードが見つからない場合です。
 404 はスナップショット未保存、502 は取得失敗または内容不正、503 はサーバー設定不足です。
+
+### Read saved TDnet financial observations
+
+Resolve the official URL reference to its pinned record digest, then supply the
+extractor version. The JSON envelope carries `schema_version`, `observations`,
+`issues` and the original record/content SHA-256.
+
+```bash
+curl -H "Authorization: Bearer $DIVIDEND_SOURCE_API_KEY" "$API/private/tdnet/source-originals/1234/140120261115123456/$RECORD_SHA256/financial-observations/1"
+```

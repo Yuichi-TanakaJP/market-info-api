@@ -86,7 +86,7 @@ API が正常時はローカル JSON を使わないこと（stale データ混�
 | `/tdnet/disclosures/*` | 平日 1日1回 | TDNET 全適時開示一覧。PDF は再配信せず原文 URL を返す |
 | `/private/yutai/comparisons/receipts/*` | 明示的private履歴保存時 | SHA固定receiptと参照report。サーバーcacheなし・private,no-store |
 | `/private/tdnet/dividend-sources/*` | 明示的private publish時 | 銘柄別manifest／digest固定document。サーバーcacheなし・private,no-store |
-| `/private/tdnet/source-originals/*` | explicit private publish | Immutable digest-pinned record/content and exact official URL hash reference; private, no-store |
+| `/private/tdnet/source-originals/*` | explicit private publish | Immutable digest-pinned original, exact official URL reference and pinned financial observation batch; private, no-store |
 | `/disclosure-events/*` | 平日 1日1回 | 保存済みTDNET一覧から生成した優待変更・マイ銘柄向けイベント |
 | `/sbi/credit/*` | 週次 | SBI 信用残高更新に合わせて publish |
 | `/nikko/credit` | 不定期 | 銘柄追加・除外時 |
@@ -892,3 +892,14 @@ indexは公開物の参照契約であり、原資料の真正性そのものを
 
 `GET /private/shikiho/{code}` は `SHIKIHO_API_KEY` のBearer認証で、銘柄コードに対応する `shikiho/by-code/<code>/latest.json` だけを読む。保存先は `SHIKIHO_PRIVATE_R2_BUCKET` と `SHIKIHO_PRIVATE_R2_ENDPOINT`、読み取り専用認証は同接頭辞の `ACCESS_KEY_ID` と `SECRET_ACCESS_KEY` で設定する。
 未保存は404、認証・保存先・保存データに問題がある場合は401または503。レスポンスは `Cache-Control: private, no-store`。
+
+### TDnet financial observation batch
+
+`GET /private/tdnet/source-originals/{security_code}/{disclosure_id}/{record_sha256}/financial-observations/{extractor_version}`
+returns exact saved `tdnet-financial-observation-batch-v1` bytes. The private
+source key authorizes the request. The route pins the saved XBRL record first,
+uses its content SHA-256 to construct the source batch key, and verifies that
+the batch binds to the record, issuer, disclosure, original URL and version.
+It returns `X-Content-SHA256`, `X-Source-Record-SHA256`, and private/no-store.
+An absent record or batch returns 404. A mismatched/corrupt record or batch
+returns 503. Both responses mean the source observation is unavailable.

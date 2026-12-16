@@ -376,3 +376,103 @@ def test_fast_content_read_still_requires_exact_pinned_sha(saved, monkeypatch):
         response = client.get(path + "/content", headers=AUTH)
     assert response.status_code == 503
     assert fast_reads == [key]
+
+
+def test_financial_observations_pass_through_and_fail_closed(saved):
+    data, record, _, path, objects, reads = saved
+    pin = digest(record)
+    versioned = path + "/financial-observations/1"
+    batch = {
+        "schema_version": "tdnet-financial-observation-batch-v1",
+        "extractor_version": "1",
+        "security_code": data["security_code"],
+        "disclosure_id": data["disclosure_id"],
+        "published_at": data["disclosure_date"] + "T15:00:00+09:00",
+        "publication_time_basis": "caller_supplied",
+        "official_url": data["official_url"],
+        "content_sha256": data["content_sha256"],
+        "record_sha256": pin,
+        "member": "entry.htm",
+        "observations": [{"metric": "revenue", "amount": {"point": "123"}}],
+        "issues": [],
+        "dividend_status": "no_supported_facts",
+    }
+    key = (
+        f"tdnet/financial-observations/v1/{data['security_code']}/{data['disclosure_id']}/"
+        f"{data['content_sha256']}/1.json"
+    )
+    body = canonical_bytes(batch)
+    with TestClient(app) as c:
+        assert c.get(versioned).status_code == 401
+        assert not reads
+        assert c.get(versioned, headers=AUTH).status_code == 404
+        objects[key] = body
+        response = c.get(versioned, headers=AUTH)
+        assert response.status_code == 200
+        assert response.content == body
+        assert response.headers["x-content-sha256"] == digest(body)
+        assert response.headers["x-source-record-sha256"] == pin
+        assert response.headers["cache-control"] == "private, no-store"
+        assert (
+            c.get(path + "/financial-observations/01", headers=AUTH).status_code == 400
+        )
+        objects[key] = canonical_bytes(batch | {"record_sha256": "0" * 64})
+        assert c.get(versioned, headers=AUTH).status_code == 503
+
+
+def test_private_financial_lineage_is_authenticated_and_pinned(saved):
+    _, _, _, _, objects, reads = saved
+    code = "3808"
+    notice = "140120261111573873"
+    body = canonical_bytes(
+        {
+            "schema_version": "tdnet-financial-lineage-v1",
+            "security_code": code,
+            "notice_id": notice,
+        }
+    )
+    pin = digest(body)
+    key = f"tdnet/financial-lineage/v1/{code}/{notice}/{pin}.json"
+    path = f"/private/tdnet/source-originals/financial-lineage/{code}/{notice}/{pin}"
+    objects[key] = body
+    with TestClient(app) as client:
+        assert client.get(path).status_code in (401, 403)
+        assert not reads
+        response = client.get(path, headers=AUTH)
+        assert response.status_code == 200
+        assert response.content == body
+        assert response.headers["X-Content-SHA256"] == pin
+        objects[key] = b"{}"
+        assert client.get(path, headers=AUTH).status_code == 503
+
+
+def test_reviewed_day_is_private_and_dated(saved, monkeypatch):
+    _, _, _, _, objects, reads = saved
+    day = "2026-12-16"
+    key = f"tdnet/financial-lineage/v1/reviewed-days/{day}.json"
+    path = f"/private/tdnet/source-originals/financial-reviewed-days/{day}"
+    inventory = {"target_date": day, "items": []}
+
+    async def current_inventory(*args):
+        return inventory
+
+    monkeypatch.setattr(mod, "get_disclosures_by_date", current_inventory)
+    packet = {
+        "schema_version": "tdnet-financial-reviewed-day-v1",
+        "inventory_sha256": digest(canonical_bytes(inventory)),
+        "date": day,
+        "entries": [],
+    }
+    body = canonical_bytes(packet)
+    with TestClient(app) as client:
+        assert client.get(path).status_code in (401, 403)
+        assert not reads
+        assert client.get(path, headers=AUTH).status_code == 404
+        objects[key] = body
+        response = client.get(path, headers=AUTH)
+        assert response.content == body
+        assert response.headers["X-Content-SHA256"] == digest(body)
+        inventory["items"] = [{"title": "updated inventory"}]
+        assert client.get(path, headers=AUTH).status_code == 409
+        objects[key] = canonical_bytes(packet | {"date": "2026-12-15"})
+        assert client.get(path, headers=AUTH).status_code == 503
