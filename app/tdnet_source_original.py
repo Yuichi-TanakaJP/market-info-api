@@ -15,7 +15,7 @@ from app.dividend_source_wire import parse_object
 PREFIX = "tdnet/source-original/v1"
 MAX_RECORD_BYTES = 16384
 ZIP_LIMIT = 4 * 1024 * 1024
-PDF_LIMIT = 8 * 1024 * 1024
+PDF_LIMIT = 16 * 1024 * 1024
 HASH = r"^[0-9a-f]{64}$"
 
 

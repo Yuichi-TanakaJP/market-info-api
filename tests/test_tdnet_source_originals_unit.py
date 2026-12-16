@@ -72,6 +72,40 @@ def test_exact_full_shape_and_content(saved):
     assert len(reads) == 3
 
 
+@pytest.mark.parametrize("size", [16 * 1024 * 1024, 16 * 1024 * 1024 + 1])
+def test_pdf_content_size_boundary(saved, size):
+    data, _, _, path, objects, reads = saved
+    raw = b"%PDF-1.4".ljust(size, b" ")
+    url = f"https://www.release.tdnet.info/inbs/{data['disclosure_id']}.pdf"
+    record = canonical_bytes(
+        data | {
+            "source_kind": "pdf",
+            "official_url": url,
+            "retrieved_url": url,
+            "content_sha256": digest(raw),
+            "byte_length": size,
+            "media_type": "application/pdf",
+        }
+    )
+    pin = digest(record)
+    path = f"{path.rsplit('/', 1)[0]}/{pin}"
+    objects[f"{mod.PREFIX}/by-code/1234/documents/{data['disclosure_id']}/{pin}.json"] = record
+    raw_key = f"{mod.PREFIX}/objects/{digest(raw)}.pdf"
+    objects[raw_key] = raw
+
+    with TestClient(app) as client:
+        response = client.get(path + "/content", headers=AUTH)
+
+    if size == 16 * 1024 * 1024:
+        assert response.status_code == 200
+        assert response.content == raw
+        assert response.headers["X-Source-Record-SHA256"] == pin
+        assert reads[-1] == (raw_key, size)
+    else:
+        assert response.status_code == 503
+        assert len(reads) == 1
+
+
 def test_auth_before_invalid_selector_or_storage(saved, monkeypatch):
     *_, reads = saved
     with TestClient(app) as c:
