@@ -1040,6 +1040,44 @@ Cache: private,no-store; no monthly body cache. Authentication, private-bucket
 configuration and live source rights must be verified before rollout. See the
 private-history contract and `/docs` response models for full field definitions.
 
+For monthly quality or cohort coverage, use the compact, generation-bound endpoint:
+
+```sh
+curl --request POST "$API_BASE/private/credit-inventory/coverage" \
+  --header "Authorization: Bearer $CREDIT_HISTORY_API_KEY" \
+  --header 'Content-Type: application/json' \
+  --data '{"codes":["2730"],"start":"2026-09-01","end":"2026-09-30"}'
+```
+
+Synthetic response example:
+
+```json
+{
+  "schema": "credit-inventory-coverage-v1",
+  "generation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "codes": ["2730"],
+  "start": "2026-09-01",
+  "end": "2026-09-30",
+  "collection_completeness": "not_attested",
+  "live_executability_confirmed": false,
+  "brokers": [
+    {"broker":"smbc_nikko","status":"ok","missing_months":[],
+     "snapshot_dates":["2026-09-01"],"latest_observed_at":"2026-09-01T09:00:00+09:00",
+     "stocks":[{"code":"2730","source_row_count":1,
+       "latest_record":{"available_shares":0,"general_short":true,
+         "has_exchange_regulation":false,"has_internal_regulation":false}}]},
+    {"broker":"sbi","status":"upstream_unavailable","missing_months":[],
+     "snapshot_dates":[],"latest_observed_at":null,"stocks":[]}
+  ]
+}
+```
+
+Successful SBI `latest_record` has `position_status`, `is_short`, `is_long`.
+The response uses the same authentication, no-store, and generation rules as
+history. The limit is 5000 distinct codes and 31 inclusive calendar days with
+128KiB request and 4MiB response bounds. Inspect each broker's status before
+interpreting its counters; `upstream_unavailable` and source absence are distinct.
+
 ## 保存済み配当sourceを銘柄指定で読む
 
 Stock Notesバックエンド専用Bearerでmanifestを取得し、各entryのID/SHAで

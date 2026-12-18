@@ -731,6 +731,7 @@ or target selection occurs in this API.
 | Family | Update unit | HTTP/cache | Input/read bounds |
 | --- | --- | --- | --- |
 | private credit history | immutable broker-month + generation manifest; mutable manifest pointer | private,no-store; no retained monthly cache | 20 codes,367 inclusive days,100 rows/256KiB per page; 48MiB per monthly object; one month loaded per page, bounded by its declared size |
+| private credit coverage | same immutable broker-months and one pinned generation for both brokers | private,no-store; no retained monthly cache | 5000 codes,31 inclusive days,128KiB request,4MiB response; read each selected monthly object once (up to six across three calendar months) |
 
 Wire authority is `app/credit_history_wire.py`, mirrored from the producer's
 `schemas/credit_inventory_history.py`. Fixture
@@ -768,6 +769,27 @@ Acceptance is one code's CSV→artifact→authenticated API→Stock Notes persis
 observation→consultation read, matching source SHA/dates/zero/null/restock and
 idempotent replay. Local synthetic tests alone do not establish production
 acceptance or source-use rights.
+
+`POST /private/credit-inventory/coverage` reuses the dedicated history authorization,
+manifest validation and single-process read gate. Both brokers are evaluated against
+the same pinned generation. Each broker-month is parsed once, in calendar order;
+only compact per-code counters and fields from the last observed day are retained
+between monthly reads. Coverage requests are serialized separately; the shared
+history read gate is held for the manifest pin and each monthly read/aggregation,
+then released after dropping the full monthly object so queued detailed reads can
+proceed between coverage months. No monthly cache, secondary database, or write is required.
+The response lists the requested codes in sorted order per successful broker.
+`source_row_count` counts observed dates containing the requested code, regardless
+of quantity or eligibility; `latest_record` is restricted to broker-native fields
+and null when the last observed snapshot omits that code. Empty `snapshot_dates`
+and missing months retain their distinct meanings. A broker whose artifact cannot
+be fetched or validated has `status=upstream_unavailable`, no stocks or dates,
+null latest timestamp, and empty missing months. The other broker remains usable.
+Manifest failures reject the entire request via the existing 502/503 contract.
+Malformed, duplicate or out-of-range filters return 422 and oversized requests
+return 413. Both routes share the serial gate and no-store policy; latest pointer
+reads, generation verification, source bounds and no-forward-fill remain unchanged.
+Roll back the coverage consumer to its prior history path before removing coverage.
 
 
 ## Private TDNET dividend source delivery
