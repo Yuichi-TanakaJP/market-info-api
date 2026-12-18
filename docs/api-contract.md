@@ -731,6 +731,14 @@ or target selection occurs in this API.
 | Family | Update unit | HTTP/cache | Input/read bounds |
 | --- | --- | --- | --- |
 | private credit history | immutable broker-month + generation manifest; mutable manifest pointer | private,no-store; no retained monthly cache | 20 codes,367 inclusive days,100 rows/256KiB per page; 48MiB per monthly object; one month loaded per page, bounded by its declared size |
+| private credit coverage | same immutable sources and generation verification | same owner bearer and private,no-store | 250 codes,31 inclusive days, both brokers, one read per required broker/month; 8 MiB response cap |
+
+`POST /private/credit-inventory/history/coverage` reads both brokers under one
+verified generation and returns observed dates, missing months, count of
+source rows per code, and each code's slot on the latest observed date.
+All requested codes are present. The latest slot may have a null record even
+when an older source row exists. The route reports source evidence without
+assessing orderability. Any unverifiable monthly source fails the whole request.
 
 Wire authority is `app/credit_history_wire.py`, mirrored from the producer's
 `schemas/credit_inventory_history.py`. Fixture
