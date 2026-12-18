@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from botocore.exceptions import ClientError
@@ -274,3 +275,199 @@ def test_month_pages_and_empty_month_slice(setup):
     ).json()
     assert second["page_month"] == "2026-10" and len(second["observations"]) == 4
     assert second["complete"] and second["missing_months"] == []
+
+
+def coverage(client, **filters):
+    request = dict(codes=["2730", "367A"], start="2026-09-01", end="2026-09-30")
+    request.update(filters)
+    return client.post("/private/credit-inventory/coverage", json=request,
+                       headers={"Authorization": "Bearer test-only-owner-key"})
+
+
+def _sbi_month(payload):
+    result = copy.deepcopy(payload)
+    result["broker"] = "sbi"
+    for snapshot in result["snapshots"]:
+        snapshot["source_snapshot_id"] = f"sbi:{snapshot['observed_at']}:{snapshot['source_sha256']}"
+        snapshot["by_code"] = {"2730": dict(position_status="available", position_status_raw="available",
+                                    available_shares=None, unit_upper_limit_raw=None,
+                                    is_short=True, is_long=False, is_daily=None, is_hyper=None)}
+        snapshot["record_count"] = 1
+    return result
+
+
+def _month(payload, month):
+    result = copy.deepcopy(payload)
+    old = result["month"]
+    result["month"] = month
+    result["observed_dates"] = [day.replace(old, month) for day in result["observed_dates"]]
+    for snapshot in result["snapshots"]:
+        snapshot["observed_date"] = snapshot["observed_date"].replace(old, month)
+        snapshot["observed_at"] = snapshot["observed_at"].replace(old, month)
+        snapshot["source_snapshot_id"] = snapshot["source_snapshot_id"].replace(old, month)
+    return result
+
+
+def test_coverage_large_cohort_two_brokers_one_read_per_month(setup):
+    client, payload, objects, calls, _ = setup
+    sbi = _sbi_month(payload)
+    october = _month(payload, "2026-10")
+    sbi_october = _month(sbi, "2026-10")
+    new, generation = build_objects([payload, sbi, october, sbi_october])
+    objects.clear()
+    objects.update(new)
+    codes = [str(i) for i in range(1000, 1233)] + ["2730", "367A"]
+    response = coverage(client, codes=list(reversed(codes)), start="2026-09-20", end="2026-10-20")
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, no-store"
+    body = response.json()
+    assert body["generation"] == generation and body["codes"] == sorted(codes)
+    assert len(calls) == 6 and len({key for key, _ in calls}) == 6
+    assert body["collection_completeness"] == "not_attested"
+    assert body["live_executability_confirmed"] is False
+    for broker in body["brokers"]:
+        assert broker["status"] == "ok" and broker["missing_months"] == []
+        assert len(broker["stocks"]) == 235
+        row = next(s for s in broker["stocks"] if s["code"] == "2730")
+        assert row["source_row_count"] == len(broker["snapshot_dates"])
+        missing = next(s for s in broker["stocks"] if s["code"] == "367A")
+        assert missing == {"code": "367A", "source_row_count": 0, "latest_record": None}
+    assert body["brokers"][1]["stocks"][-2]["latest_record"] == {
+        "position_status": "available", "is_short": True, "is_long": False,
+    }
+
+
+def test_coverage_omitted_latest_and_missing_vs_unread(setup):
+    client, payload, objects, _, _ = setup
+    payload["snapshots"][-1]["by_code"] = {"367A": payload["snapshots"][-1]["by_code"]["2730"]}
+    payload["snapshots"][-1]["record_count"] = 1
+    new, _ = build_objects([payload])
+    objects.clear()
+    objects.update(new)
+    page = coverage(client).json()
+    first, second = page["brokers"]
+    assert first["stocks"][0] == {"code": "2730", "source_row_count": 3, "latest_record": None}
+    assert second["status"] == "ok" and second["missing_months"] == ["2026-09"]
+    assert all(row["source_row_count"] == 0 for row in second["stocks"])
+    key = next(k for k in objects if "/months/" in k)
+    objects[key] = b"changed"
+    first, second = coverage(client).json()["brokers"]
+    assert first == dict(broker="smbc_nikko", status="upstream_unavailable", stocks=[],
+                         missing_months=[], snapshot_dates=[], latest_observed_at=None)
+    assert second["status"] == "ok"
+
+
+def test_coverage_generation_pin_failure(setup):
+    client, _, objects, calls, generation = setup
+    del objects[f"{PREFIX}/generations/{generation}.json"]
+    assert coverage(client).status_code == 503
+    assert len(calls) == 2
+
+
+def test_coverage_keeps_generation_when_latest_changes_between_reads(setup, monkeypatch):
+    client, payload, objects, _, generation = setup
+    existing_read = credit_history_storage.read_bytes
+    updated_objects, updated_generation = build_objects([payload, _sbi_month(payload)])
+
+    async def read(key, limit):
+        value = await existing_read(key, limit)
+        if key == f"{PREFIX}/manifest.json":
+            objects.update(updated_objects)
+        return value
+
+    monkeypatch.setattr(credit_history_storage, "read_bytes", read)
+    result = coverage(client).json()
+    assert generation != updated_generation and result["generation"] == generation
+    assert result["brokers"][1]["missing_months"] == ["2026-09"]
+    assert coverage(client).json()["generation"] == updated_generation
+
+
+@pytest.mark.asyncio
+async def test_coverage_and_history_share_monthly_read_gate(monkeypatch):
+    monkeypatch.setattr(config, "CREDIT_HISTORY_API_KEY", "test-only-owner-key")
+    monkeypatch.setattr(router, "_gate", asyncio.Semaphore(1))
+    monkeypatch.setattr(router, "_coverage_gate", asyncio.Semaphore(1))
+    payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    objects, _ = build_objects([payload, _month(payload, "2026-10")])
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def read(key, limit):
+        calls.append(key)
+        if len(calls) == 3:
+            entered.set()
+            await release.wait()
+        return objects[key]
+
+    monkeypatch.setattr(credit_history_storage, "read_bytes", read)
+    app = FastAPI()
+    app.include_router(router.router)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        headers = {"Authorization": "Bearer test-only-owner-key"}
+        summary = asyncio.create_task(client.post("/private/credit-inventory/coverage", headers=headers,
+            json={"codes":["2730"],"start":"2026-09-20","end":"2026-10-20"}))
+        await entered.wait()
+        history = asyncio.create_task(client.get("/private/credit-inventory/history", headers=headers,
+            params={"broker":"smbc_nikko","codes":"2730","start":"2026-09-01","end":"2026-09-30"}))
+        try:
+            await asyncio.sleep(0)
+            assert len(calls) == 3 and not history.done()
+        finally:
+            release.set()
+        assert all(response.status_code == 200 for response in await asyncio.gather(summary, history))
+        assert len(calls) == 7
+        # Detail's manifest and month run before coverage advances to October.
+        assert calls[3] == f"{PREFIX}/manifest.json"
+        assert "/2026-09/" in calls[5] and "/2026-10/" in calls[6]
+
+
+def test_coverage_three_calendar_months_and_maximum_codes(setup):
+    client, payload, objects, calls, _ = setup
+    months = ["2026-01", "2026-02", "2026-03"]
+    new, generation = build_objects([
+        _month(broker_payload, month)
+        for broker_payload in (payload, _sbi_month(payload)) for month in months
+    ])
+    objects.clear()
+    objects.update(new)
+    codes = [str(i) for i in range(1000, 6000)]
+    response = coverage(client, codes=codes, start="2026-01-31", end="2026-03-02")
+    assert response.status_code == 200, response.text
+    assert len(response.content) <= router.MAX_COVERAGE_RESPONSE_BYTES
+    body = response.json()
+    assert body["generation"] == generation and len(calls) == 8
+    for broker in body["brokers"]:
+        assert broker["missing_months"] == []
+        assert len(broker["stocks"]) == 5000
+        assert broker["snapshot_dates"] == ["2026-02-01", "2026-02-08", "2026-02-15",
+                                            "2026-02-22", "2026-03-01"]
+
+
+@pytest.mark.parametrize("end,shares", [("2026-09-08", 0), ("2026-09-15", None),
+                                          ("2026-09-22", 1200)])
+def test_coverage_latest_native_values_without_forward_fill(setup, end, shares):
+    client, _, _, _, _ = setup
+    page = coverage(client, codes=["2730"], end=end).json()["brokers"][0]
+    assert page["stocks"][0]["latest_record"]["available_shares"] == shares
+    assert page["latest_observed_at"].startswith(end)
+
+
+@pytest.mark.parametrize("filters", [dict(codes=[]), dict(codes=["2730", "2730"]),
+    dict(codes=["abcd"]), dict(start="2026-08-01"), dict(start="2026-09-31"),
+    dict(codes=[str(i) for i in range(1000, 6001)])])
+def test_coverage_rejects_invalid_filters_before_storage(setup, filters):
+    client, _, _, calls, _ = setup
+    assert coverage(client, **filters).status_code == 422
+    assert calls == []
+
+
+def test_coverage_auth_and_request_bytes(setup):
+    client, _, _, calls, _ = setup
+    assert client.post("/private/credit-inventory/coverage", json={}).status_code == 401
+    response = client.post("/private/credit-inventory/coverage",
+                           content=b" " * (router.MAX_COVERAGE_REQUEST_BYTES + 1),
+                           headers={"Authorization": "Bearer test-only-owner-key"})
+    assert response.status_code == 413
+    assert response.headers["cache-control"] == "private, no-store"
+    assert calls == []

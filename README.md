@@ -214,6 +214,9 @@ TTL 設計ルールの詳細は [`docs/api-contract.md`](docs/api-contract.md) �
 
 Private inventory history: `GET /private/credit-inventory/history` extracts
 explicit broker/codes/start/end requests with generation-pinned pagination.
+`POST /private/credit-inventory/coverage` summarizes both brokers for up to 5000
+requested codes and 31 inclusive observation days, using one generation and one
+read of each selected monthly object.
 Requires dedicated `CREDIT_HISTORY_API_KEY` and `CREDIT_HISTORY_PRIVATE_*`
 storage settings; absent settings fail closed. Existing public credit endpoints
 are unchanged. Implementation is not production/source-rights acceptance.
