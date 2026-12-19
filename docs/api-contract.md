@@ -863,6 +863,25 @@ Update unit is an immutable explicitly pinned release, no TTL/current inference.
 既存 `DIVIDEND_SOURCE_API_KEY` と `DIVIDEND_SOURCE_PRIVATE_*` の認証・保存先を再利用します。この鍵の読取範囲に保存済みZIP/PDF原本が追加されます。新しい資格情報・公式サイト取得・writer・一覧探索は追加しません。明示されたcode/id/record SHAだけを読みます。recordは最大16KiBの厳格canonical JSON。contentはZIP4MiB/PDF16MiB以下でSHA・長さ・magicを検証します。取得の真正性や財務内容の検証ではありません。認証をselector検証とstorageより先に行い、401は認証不一致、400はselector不正、404はrecord未保存、503は認証未設定・読取不能・破損（record保存済みで原本blob欠落も含む）です。すべてprivate,no-store。成功応答はattachment/nosniff、record/content各digestはX-Content-SHA256、contentはX-Source-Record-SHA256も返します。既存source V1と別prefix tdnet/source-original/v1、mutable latestやmanifestはありません。
 
 
+### 地域取引所で取得した PDF の照合
+
+`tdnet-source-original-v1` の `official_url` は従来どおり TDnet または JPX の公式 URL です。TDnet の PDF が公式 URL の場合に限り、下表の銘柄・開示 ID・開示日・`content_sha256` と、取引所ごとの `retrieved_url` がすべて一致する保存済み原本も受け付けます。
+
+- 名証の取得先は `https://www.nse.or.jp/listing/search/files/{disclosure_id}.pdf` です。開示 ID は TDnet の PDF と同一です。開示日は ID 内の日付と異なる場合があります。
+- 福証の取得先は `https://www.fse.or.jp/files/lis_tkj/26110285590.pdf` です。
+
+| 取引所 | 銘柄 | 開示 ID | 開示日 | `content_sha256` |
+|---|---|---|---|---|
+| 名証 | 3808 | 140120261105565227 | 2026-11-05 | `37a72bbdd6f792f3525af5a8e58fd43b9321ff3661ac58d6056a52ea4c9c6d47` |
+| 名証 | 1869 | 140120261105565325 | 2026-11-05 | `c4129b808f16ec6540413218f76af1201baa139a855194984800290b5c2d3f19` |
+| 名証 | 1869 | 140120261105565332 | 2026-11-05 | `c128c719d3ac2c5f788dded936d8be84d3e3770a3a01b74cf44b5e3aab6f83e8` |
+| 名証 | 1869 | 140120261104564146 | 2026-11-05 | `45fadfbeb0e3a3bf1633af8788d6b4cba2e52cba11ca6292b10219982ee17e5f` |
+| 名証 | 1869 | 140120261104564191 | 2026-11-05 | `8378e7b6a4b1c8260f4133c2263bb016c1c41716122920c056e0432633699193` |
+| 名証 | 1869 | 140120261104564198 | 2026-11-05 | `ccdf0e8de2980b25d02fb879a519021c99acb81983ef83d2c0e33648cb31b987` |
+| 福証 | 8559 | 140120261102562615 | 2026-11-02 | `66b90bddbf1ea9459364ac70d3249b7343faca1a405e3281124e24644c215114` |
+
+ZIP や JPX を公式 URL とする原本には適用しません。クエリやフラグメントを含む取得先は拒否します。API は取得先へ接続せず、リダイレクトもたどりません。参照キーの SHA-256 は引き続き `official_url` から計算します。
+
 ### Original reference resolution
 
 GET `/private/tdnet/source-originals/{security_code}/{disclosure_id}/references/{official_url_sha256}` resolves one exact official URL, not a latest/search/list API. `official_url_sha256` is lowercase SHA-256 of the ASCII `official_url`. Storage key is `tdnet/source-original/v1/by-code/{code}/documents/{id}/references/{official_url_sha256}.json`. Its body is byte-for-byte the existing canonical `tdnet-source-original-v1` metadata; no new body schema or mutable pointer is introduced. The producer creates this reference only after raw and pinned record readback. Existing references cannot be silently overwritten.

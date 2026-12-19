@@ -167,6 +167,123 @@ def test_schema_rejects_invalid(saved, change):
         SourceOriginal.model_validate(data)
 
 
+_REGIONAL_PDFS = [
+    (
+        "3808", "140120261105565227", "2026-11-05",
+        "37a72bbdd6f792f3525af5a8e58fd43b9321ff3661ac58d6056a52ea4c9c6d47",
+    ),
+    (
+        "1869", "140120261105565325", "2026-11-05",
+        "c4129b808f16ec6540413218f76af1201baa139a855194984800290b5c2d3f19",
+    ),
+    (
+        "1869", "140120261105565332", "2026-11-05",
+        "c128c719d3ac2c5f788dded936d8be84d3e3770a3a01b74cf44b5e3aab6f83e8",
+    ),
+    (
+        "1869", "140120261104564146", "2026-11-05",
+        "45fadfbeb0e3a3bf1633af8788d6b4cba2e52cba11ca6292b10219982ee17e5f",
+    ),
+    (
+        "1869", "140120261104564191", "2026-11-05",
+        "8378e7b6a4b1c8260f4133c2263bb016c1c41716122920c056e0432633699193",
+    ),
+    (
+        "1869", "140120261104564198", "2026-11-05",
+        "ccdf0e8de2980b25d02fb879a519021c99acb81983ef83d2c0e33648cb31b987",
+    ),
+    (
+        "8559", "140120261102562615", "2026-11-02",
+        "66b90bddbf1ea9459364ac70d3249b7343faca1a405e3281124e24644c215114",
+    ),
+]
+
+
+def regional_pdf(data, entry):
+    code, doc, day, sha = entry
+    return data | {
+        "security_code": code,
+        "disclosure_id": doc,
+        "disclosure_date": day,
+        "source_kind": "pdf",
+        "media_type": "application/pdf",
+        "official_url": f"https://www.release.tdnet.info/inbs/{doc}.pdf",
+        "retrieved_url": (
+            "https://www.fse.or.jp/files/lis_tkj/26110285590.pdf"
+            if code == "8559"
+            else f"https://www.nse.or.jp/listing/search/files/{doc}.pdf"
+        ),
+        "byte_length": 9,
+        "content_sha256": sha,
+    }
+
+
+@pytest.mark.parametrize("entry", _REGIONAL_PDFS, ids=lambda entry: entry[1])
+def test_regional_pdf_keeps_tdnet_reference_and_checks_content(saved, entry):
+    data = regional_pdf(saved[0], entry)
+    code, doc = data["security_code"], data["disclosure_id"]
+    body = canonical_bytes(data)
+    pin = digest(body)
+    url_sha = digest(data["official_url"].encode("ascii"))
+    prefix = f"{mod.PREFIX}/by-code/{code}/documents/{doc}"
+    objects = saved[4]
+    objects[f"{prefix}/references/{url_sha}.json"] = body
+    objects[f"{prefix}/{pin}.json"] = body
+    # Matching length and PDF magic must not bypass the reviewed content digest.
+    objects[f"{mod.PREFIX}/objects/{data['content_sha256']}.pdf"] = b"%PDF-test"
+    path = f"/private/tdnet/source-originals/{code}/{doc}"
+    with TestClient(app) as client:
+        reference = client.get(f"{path}/references/{url_sha}", headers=AUTH)
+        metadata = client.get(f"{path}/{pin}", headers=AUTH)
+        content = client.get(f"{path}/{pin}/content", headers=AUTH)
+    assert reference.status_code == metadata.status_code == 200
+    assert reference.content == metadata.content == body
+    assert reference.headers["X-Content-SHA256"] == pin
+    assert content.status_code == 503
+    assert saved[5][-1][0] == f"{mod.PREFIX}/objects/{data['content_sha256']}.pdf"
+
+
+@pytest.mark.parametrize("entry", [_REGIONAL_PDFS[0], _REGIONAL_PDFS[-1]], ids=["nse", "fse"])
+def test_regional_pdf_rejects_partial_or_unreviewed_bindings(saved, entry):
+    data = regional_pdf(saved[0], entry)
+    code, doc = data["security_code"], data["disclosure_id"]
+    url = data["retrieved_url"]
+    other_doc = "140120261105999999"
+    for change in (
+        {"security_code": "9999"},
+        {"disclosure_date": "2026-11-03"},
+        {"content_sha256": "a" * 64},
+        {
+            "disclosure_id": other_doc,
+            "official_url": data["official_url"].replace(doc, other_doc),
+            "retrieved_url": url.replace(doc, other_doc),
+        },
+        {"retrieved_url": url.replace(".pdf", "1.pdf")},
+        {"retrieved_url": url.replace("https:", "http:")},
+        {"retrieved_url": url.replace(".jp/", ".jp.evil.invalid/")},
+        {"retrieved_url": url.replace(".jp/", ".jp:443/")},
+        {"retrieved_url": url + "?download=1"},
+        {"retrieved_url": url + "#page=1"},
+        {"retrieved_url": "https://example.invalid/redirect?to=" + url},
+        {"official_url": url},
+        {"official_url": f"https://www2.jpx.co.jp/disc/{code}0/{doc}.pdf"},
+        {
+            "source_kind": "xbrl_zip",
+            "media_type": "application/zip",
+            "official_url": data["official_url"].replace(".pdf", ".zip"),
+        },
+    ):
+        with pytest.raises(ValueError):
+            SourceOriginal.model_validate(data | change)
+
+
+def test_jpx_pdf_direct_or_tdnet_fallback_still_valid(saved):
+    data = regional_pdf(saved[0], _REGIONAL_PDFS[0])
+    jpx = "https://www2.jpx.co.jp/disc/38080/140120261105565227.pdf"
+    SourceOriginal.model_validate(data | {"retrieved_url": jpx})
+    SourceOriginal.model_validate(data | {"official_url": jpx, "retrieved_url": jpx})
+
+
 def test_pdf_and_strict_json(saved):
     data = saved[0] | {
         "source_kind": "pdf",
