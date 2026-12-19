@@ -87,6 +87,15 @@ market_info が生成した JSON を mini-tools に提供する薄い API レイ
 | `GET /econ-calendar/weekly` | 今週の経済指標カレンダー |
 | `GET /econ-calendar/weekly/meta` | 経済指標カレンダー更新メタ情報 |
 
+### /private/shikiho
+
+専用Bearerで既存保存済み観測の単体取得と発行号別数値投影を読む。
+
+| エンドポイント | 概要 |
+|----------------|------|
+| `GET /private/shikiho/{code}` | 保存済み四季報の単体観測 |
+| `POST /private/shikiho/summary/query` | 発行号・release固定の数値検索、絞り込みとページング |
+
 ### /references
 
 テーマ性と業界特性の参照用 artifact。詳細は `/docs` を一次情報源とする。

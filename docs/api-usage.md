@@ -1236,3 +1236,28 @@ extractor version. The JSON envelope carries `schema_version`, `observations`,
 ```bash
 curl -H "Authorization: Bearer $DIVIDEND_SOURCE_API_KEY" "$API/private/tdnet/source-originals/1234/140120261115123456/$RECORD_SHA256/financial-observations/1"
 ```
+
+### 四季報数値の発行号別参照（合成例）
+
+```bash
+curl -X POST -H "Authorization: Bearer $SHIKIHO_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"codes":["1234"],"edition_date":"2026-09-16","metrics":["eps","dps"],"limit":10}' \
+  "$API/private/shikiho/summary/query"
+```
+
+```json
+{
+  "schema_version": 1,
+  "edition_date": "2026-09-16",
+  "source": "sbi-shikiho",
+  "parser_version": "shikiho-summary-v1",
+  "release_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "query_fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "requested_count": 1,
+  "offset": 0,
+  "next_offset": null,
+  "items": [{"code":"1234","status":"not_saved","record":null}]
+}
+```
+
+上記は形式の例。`not_saved` は選択releaseに含まれない銘柄。次ページでは返却の `release_id`、`query_fingerprint`、`next_offset` を同一検索条件とともに渡す。private,no-storeで保存本文の再配信をしない。
