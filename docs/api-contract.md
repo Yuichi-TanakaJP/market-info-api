@@ -85,6 +85,7 @@ API が正常時はローカル JSON を使わないこと（stale データ混�
 | `/edinet/large-holding/v1/*` | market_info compact publish時 | 大量保有compact。過去日も訂正・取下げ等で再publishされ得るためdatedも6時間の可変cache |
 | `/tdnet/disclosures/*` | 平日 1日1回 | TDNET 全適時開示一覧。PDF は再配信せず原文 URL を返す |
 | `/private/yutai/comparisons/receipts/*` | 明示的private履歴保存時 | SHA固定receiptと参照report。サーバーcacheなし・private,no-store |
+| `/private/shikiho/summary/query` | 明示的な発行号別 private release 保存時 | SHA固定・private,no-store |
 | `/private/tdnet/dividend-sources/*` | 明示的private publish時 | 銘柄別manifest／digest固定document。サーバーcacheなし・private,no-store |
 | `/private/tdnet/source-originals/*` | explicit private publish | Immutable digest-pinned original, exact official URL reference and pinned financial observation batch; private, no-store |
 | `/disclosure-events/*` | 平日 1日1回 | 保存済みTDNET一覧から生成した優待変更・マイ銘柄向けイベント |
@@ -949,6 +950,16 @@ elapsed time, never a security code, credential, response body or exception
 text. Storage keeps its dedicated two worker slots, bounded object size and
 elapsed budget; cancellation does not release a slot until the worker closes its
 I/O. Existing no-store policy remains in force.
+
+### 四季報数値の発行号別一括参照
+
+`POST /private/shikiho/summary/query` は同じ専用Bearerと private,no-store を使う読取専用操作。`codes`（1～100件、正規化後重複不可）、`edition_date`（YYYY-MM-DD）、`limit`（1～50、既定20）、`offset`（既定0）を指定する。任意の `period_end_months`、`origins`、`metrics` で数値投影を絞る。配当明細には期間とoriginの絞り込みを適用し、metricsがDPSを含まない場合は空配列として返す。絞り込み後も元レコードの解決状態を維持する。
+
+`release_id` 省略時は `shikiho/summary/<edition>/manifest.json`（最大4 KiB）で発行号のreleaseを解決。`shikiho/summary/<edition>/releases/<release_id>.json`（最大2 MiB）の実バイトSHA-256と発行号、source、parser_version、各レコードschemaを検証する。manifest・releaseの内容から別の発行号へのfallbackはしない。元記事本文は返さない。収録銘柄は `ok` のitem、選択したreleaseに含まれない銘柄は `not_saved` のitem。元レコードの `partial` / `unresolved` とデータ不在は区別する。収録範囲は市場全体の完全性を保証しない。
+
+結果は要求順に最大limit件、UTF-8 JSON全体28 KiB以内。上限により少ない件数を返すことがある。`next_offset` がnullになるまで `release_id` と `query_fingerprint` を必ず指定して続行する。fingerprintは正規化済みcodes（順序維持）、edition_date、release_idとソートした各filter（未指定ならnull）のキー名順・UTF-8・空白なしJSONのSHA-256。offsetとlimitは含めない。同一queryのreleaseを固定し、途中から最新releaseに切り替えない。
+
+`422` は入力・fingerprint不正（`X-Shikiho-Error: invalid_input`）。`404` はmanifestまたは明示指定releaseが未保存。manifest参照先のrelease欠落、hash/schema不一致、単一itemが応答上限を超える場合は503/invalid_dataで失敗し、欠損扱いにしない。その他の失敗分類は単体読取と同じ。受信JSONは認証後に16 KiB以内で読む。応答・診断のエラーは本文を含まない。金額の文字列はpoint/range/missing/unresolvedを区別し、売上・利益は百万円、EPS/DPSは円/株。株式分割基準、比較可能性、配当構成の不明状態を維持する。
 
 ### TDnet financial observation batch
 
