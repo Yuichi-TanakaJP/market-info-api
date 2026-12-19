@@ -18,8 +18,20 @@ Month = Annotated[str, Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")]
 Number = Annotated[str, Field(pattern=r"^-?[0-9]+(?:\.[0-9]+)?$", max_length=64)]
 Label = Annotated[str, Field(pattern=r"^[連単◇◎□＊会]?[0-9]{2}\.[0-9]{1,2}(?:[～〜][0-9]{1,2})?[予変*＊※]*$", max_length=40)]
 Origin = Literal["shikiho_forecast", "company_forecast_reported_in_shikiho", "actual_reported_in_shikiho", "unknown"]
-Metric = Literal["revenue", "operating_profit", "ordinary_profit", "net_income", "eps", "dps"]
+Metric = Literal["revenue", "operating_profit", "ordinary_profit", "net_income", "eps", "dps",
+                 "operating_revenue", "ordinary_revenue", "net_business_profit", "net_insurance", "pretax_profit"]
 METRICS = {"revenue", "operating_profit", "ordinary_profit", "net_income", "eps", "dps"}
+# Each supported layout exposes exactly the source-specific additions and
+# leaves any displaced common measure unresolved.
+_V2_LAYOUTS = {
+    frozenset(): frozenset(),
+    frozenset({"pretax_profit"}): frozenset({"ordinary_profit"}),
+    frozenset({"operating_revenue", "pretax_profit"}): frozenset({"revenue", "ordinary_profit"}),
+    frozenset({"ordinary_revenue", "net_business_profit"}): frozenset({"revenue", "operating_profit"}),
+    frozenset({"ordinary_revenue", "net_insurance", "pretax_profit"}):
+        frozenset({"revenue", "operating_profit", "ordinary_profit"}),
+}
+
 Version = Annotated[int, Field(ge=1, le=1)]
 
 
@@ -88,7 +100,7 @@ class Release(StrictModel):
     schema_version: Version
     edition_date: date
     source: Literal["sbi-shikiho"]
-    parser_version: Literal["shikiho-summary-v1"]
+    parser_version: Literal["shikiho-summary-v1", "shikiho-summary-v2"]
     records: list[SummaryRecord] = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -98,8 +110,13 @@ class Release(StrictModel):
         for record in self.records:
             seen = set()
             for period in record.periods:
-                if set(period.metrics) != METRICS:
+                if (not METRICS.issubset(period.metrics)
+                        or self.parser_version == "shikiho-summary-v1" and set(period.metrics) != METRICS):
                     raise ValueError("incomplete release metrics")
+                if self.parser_version == "shikiho-summary-v2":
+                    displaced = _V2_LAYOUTS.get(frozenset(period.metrics) - METRICS)
+                    if displaced is None or any(period.metrics[name].state != "unresolved" for name in displaced):
+                        raise ValueError("invalid financial measure layout")
                 numbers = tuple(int(value) for value in re.findall(r"[0-9]+", period.period_label))
                 identity = (numbers, period.period_kind, period.scope, period.origin)
                 if identity in seen:
@@ -117,7 +134,7 @@ class SummaryQuery(StrictModel):
     limit: int = Field(default=20, ge=1, le=50)
     period_end_months: list[Month] | None = Field(default=None, min_length=1, max_length=100)
     origins: list[Origin] | None = Field(default=None, min_length=1, max_length=4)
-    metrics: list[Metric] | None = Field(default=None, min_length=1, max_length=6)
+    metrics: list[Metric] | None = Field(default=None, min_length=1, max_length=11)
 
     @field_validator("codes", mode="before")
     @classmethod
@@ -160,7 +177,7 @@ class SummaryPage(StrictModel):
     release_id: Sha
     query_fingerprint: Sha
     source: Literal["sbi-shikiho"]
-    parser_version: Literal["shikiho-summary-v1"]
+    parser_version: Literal["shikiho-summary-v1", "shikiho-summary-v2"]
     requested_count: int
     offset: int
     next_offset: int | None
@@ -211,7 +228,9 @@ def make_page(query: SummaryQuery, release_id: str, release: Release) -> bytes:
                 if "dps" not in query.metrics:
                     projected["dividends"] = []
                 for row in projected["periods"]:
-                    row["metrics"] = {name: row["metrics"][name] for name in query.metrics}
+                    row["metrics"] = {name: row["metrics"].get(name, {
+                        "state": "unresolved", "value": None, "lower": None, "upper": None,
+                    }) for name in query.metrics}
         result["items"].append({"code": code, "status": "ok" if record else "not_saved", "record": projected})
         result["next_offset"] = index + 1 if index + 1 < len(query.codes) else None
         candidate = json_bytes(result)

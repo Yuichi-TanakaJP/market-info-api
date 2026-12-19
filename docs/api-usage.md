@@ -1260,4 +1260,4 @@ curl -X POST -H "Authorization: Bearer $SHIKIHO_API_KEY" -H 'Content-Type: appli
 }
 ```
 
-上記は形式の例。`not_saved` は選択releaseに含まれない銘柄。次ページでは返却の `release_id`、`query_fingerprint`、`next_offset` を同一検索条件とともに渡す。private,no-storeで保存本文の再配信をしない。
+上記はv1形式の例。v2では金融業固有指標も選択できる（`operating_revenue`, `ordinary_revenue`, `net_business_profit`, `net_insurance`, `pretax_profit`）。`not_saved` は選択releaseに含まれない銘柄。次ページでは返却の `release_id`、`query_fingerprint`、`next_offset` を同一検索条件とともに渡す。private,no-storeで保存本文の再配信をしない。
