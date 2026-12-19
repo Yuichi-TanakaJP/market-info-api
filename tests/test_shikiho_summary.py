@@ -198,3 +198,45 @@ def test_summary_duplicate_json_and_oversized_item_fail_closed(monkeypatch):
     install(monkeypatch, payload)
     result = client.post(URL, json=body, headers=AUTH)
     assert result.status_code == 503 and result.headers["X-Shikiho-Error"] == "invalid_data"
+
+
+@pytest.mark.parametrize("version", ["shikiho-summary-v1", "shikiho-summary-v2"])
+def test_financial_metrics_preserve_edition_and_v1_compatibility(monkeypatch, version):
+    payload = artifact(["123A"])
+    payload["parser_version"] = version
+    if version.endswith("v2"):
+        for period in payload["records"][0]["periods"]:
+            period["metrics"] = period["metrics"] | {"pretax_profit": period["metrics"]["eps"]}
+            period["metrics"]["ordinary_profit"] = {"state": "unresolved", "value": None, "lower": None, "upper": None}
+    release_id, _ = install(monkeypatch, payload)
+    client = TestClient(app)
+    query = {"codes": ["123A"], "edition_date": EDITION, "release_id": release_id}
+    full = client.post(URL, json=query, headers=AUTH)
+    assert full.status_code == 200
+    assert full.json()["parser_version"] == version
+    metrics = full.json()["items"][0]["record"]["periods"][0]["metrics"]
+    assert set(metrics) == (METRICS | {"pretax_profit"} if version.endswith("v2") else METRICS)
+    result = client.post(URL, json=query | {"metrics": ["eps", "pretax_profit", "net_business_profit"]}, headers=AUTH)
+    assert result.status_code == 200
+    filtered = result.json()["items"][0]["record"]["periods"][0]["metrics"]
+    assert filtered["eps"]["state"] == "point"
+    assert filtered["pretax_profit"]["state"] == ("point" if version.endswith("v2") else "unresolved")
+    assert filtered["net_business_profit"]["state"] == "unresolved"
+
+
+def test_v1_rejects_new_financial_fields(monkeypatch):
+    payload = artifact(["123A"])
+    payload["records"][0]["periods"][0]["metrics"]["pretax_profit"] = {"state": "point", "value": "1", "lower": None, "upper": None}
+    install(monkeypatch, payload)
+    assert TestClient(app).post(URL, json={"codes": ["123A"], "edition_date": EDITION}, headers=AUTH).status_code == 503
+
+
+@pytest.mark.parametrize("extra", ["pretax_profit", "net_business_profit"])
+def test_v2_rejects_unknown_layout_or_conflated_metric(monkeypatch, extra):
+    payload = artifact(["123A"])
+    payload["parser_version"] = "shikiho-summary-v2"
+    metrics = payload["records"][0]["periods"][0]["metrics"]
+    metrics[extra] = metrics["eps"].copy()
+    install(monkeypatch, payload)
+    result = TestClient(app).post(URL, json={"codes": ["123A"], "edition_date": EDITION}, headers=AUTH)
+    assert result.status_code == 503 and result.headers["X-Shikiho-Error"] == "invalid_data"
