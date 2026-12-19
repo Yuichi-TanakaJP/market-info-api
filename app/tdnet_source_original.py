@@ -18,6 +18,38 @@ ZIP_LIMIT = 4 * 1024 * 1024
 PDF_LIMIT = 16 * 1024 * 1024
 HASH = r"^[0-9a-f]{64}$"
 
+# Pin the publication day independently: it can differ from the date in the ID.
+_REVIEWED_REGIONAL_PDFS = {
+    ("3808", "140120261105565227", "2026-11-05"): (
+        "https://www.nse.or.jp/listing/search/files/140120261105565227.pdf",
+        "37a72bbdd6f792f3525af5a8e58fd43b9321ff3661ac58d6056a52ea4c9c6d47",
+    ),
+    ("1869", "140120261105565325", "2026-11-05"): (
+        "https://www.nse.or.jp/listing/search/files/140120261105565325.pdf",
+        "c4129b808f16ec6540413218f76af1201baa139a855194984800290b5c2d3f19",
+    ),
+    ("1869", "140120261105565332", "2026-11-05"): (
+        "https://www.nse.or.jp/listing/search/files/140120261105565332.pdf",
+        "c128c719d3ac2c5f788dded936d8be84d3e3770a3a01b74cf44b5e3aab6f83e8",
+    ),
+    ("1869", "140120261104564146", "2026-11-05"): (
+        "https://www.nse.or.jp/listing/search/files/140120261104564146.pdf",
+        "45fadfbeb0e3a3bf1633af8788d6b4cba2e52cba11ca6292b10219982ee17e5f",
+    ),
+    ("1869", "140120261104564191", "2026-11-05"): (
+        "https://www.nse.or.jp/listing/search/files/140120261104564191.pdf",
+        "8378e7b6a4b1c8260f4133c2263bb016c1c41716122920c056e0432633699193",
+    ),
+    ("1869", "140120261104564198", "2026-11-05"): (
+        "https://www.nse.or.jp/listing/search/files/140120261104564198.pdf",
+        "ccdf0e8de2980b25d02fb879a519021c99acb81983ef83d2c0e33648cb31b987",
+    ),
+    ("8559", "140120261102562615", "2026-11-02"): (
+        "https://www.fse.or.jp/files/lis_tkj/26110285590.pdf",
+        "66b90bddbf1ea9459364ac70d3249b7343faca1a405e3281124e24644c215114",
+    ),
+}
+
 
 def digest(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
@@ -35,6 +67,8 @@ def canonical_bytes(record) -> bytes:
 
 
 class SourceOriginal(BaseModel):
+    """Saved v1 metadata. Only reviewed TDnet PDFs may use a pinned NSE or FSE retrieval URL."""
+
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_version: Literal["tdnet-source-original-v1"]
     security_code: str = Field(pattern=r"^[0-9A-Z]{4}$")
@@ -80,19 +114,27 @@ class SourceOriginal(BaseModel):
             + r"0/([0-9]{18})\."
             + suffix
         )
-        official = re.fullmatch(tdnet, self.official_url) or re.fullmatch(
-            jpx, self.official_url
-        )
+        primary = re.fullmatch(tdnet, self.official_url)
+        official = primary or re.fullmatch(jpx, self.official_url)
         if official is None or (suffix == "pdf" and official[1] != self.disclosure_id):
             raise ValueError("invalid official URL identity")
         fallback = (
             f"https://www2.jpx.co.jp/disc/{self.security_code}0/{official[1]}.{suffix}"
         )
         if self.retrieved_url != self.official_url and not (
-            re.fullmatch(tdnet, self.official_url) and self.retrieved_url == fallback
+            primary and (self.retrieved_url == fallback or self._regional_pdf())
         ):
             raise ValueError("invalid retrieval binding")
         return self
+
+    def _regional_pdf(self) -> bool:
+        if self.source_kind != "pdf":
+            return False
+        key = (self.security_code, self.disclosure_id, self.disclosure_date)
+        return _REVIEWED_REGIONAL_PDFS.get(key) == (
+            self.retrieved_url,
+            self.content_sha256,
+        )
 
     @property
     def content_limit(self):
