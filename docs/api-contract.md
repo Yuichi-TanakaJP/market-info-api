@@ -915,6 +915,22 @@ indexは公開物の参照契約であり、原資料の真正性そのものを
 `GET /private/shikiho/{code}` は `SHIKIHO_API_KEY` のBearer認証で、銘柄コードに対応する `shikiho/by-code/<code>/latest.json` だけを読む。保存先は `SHIKIHO_PRIVATE_R2_BUCKET` と `SHIKIHO_PRIVATE_R2_ENDPOINT`、読み取り専用認証は同接頭辞の `ACCESS_KEY_ID` と `SECRET_ACCESS_KEY` で設定する。
 未保存は404、認証・保存先・保存データに問題がある場合は401または503。レスポンスは `Cache-Control: private, no-store`。
 
+#### Shikiho read diagnostics (Stock Notes #708)
+
+The existing status/body contract is preserved. Responses from the single-code
+route include a generated canonical UUIDv4 in X-Request-ID, or echo a valid
+canonical UUIDv4 supplied by the caller. Failures include X-Shikiho-Error:
+authentication (401), not_found (404), or busy, timeout, unavailable, invalid_data,
+configuration (503). Busy also returns Retry-After: 60. Retry only transient
+failures after waiting; configuration and invalid_data need investigation.
+Unrecognized storage failures are unavailable. No automatic SDK retry is added.
+
+Sanitized JSON diagnostics contain the request ID, HTTP status, reason, stage and
+elapsed time, never a security code, credential, response body or exception
+text. Storage keeps its dedicated two worker slots, bounded object size and
+elapsed budget; cancellation does not release a slot until the worker closes its
+I/O. Existing no-store policy remains in force.
+
 ### TDnet financial observation batch
 
 `GET /private/tdnet/source-originals/{security_code}/{disclosure_id}/{record_sha256}/financial-observations/{extractor_version}`
