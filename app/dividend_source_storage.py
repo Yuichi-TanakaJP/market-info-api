@@ -19,6 +19,22 @@ READ_BUDGET_SECONDS = 30
 AVAILABLE_CHUNK_BYTES = 64 * 1024
 
 
+class PrivateObjectInvalid(ValueError):
+    """A stored object's length or stream does not match its contract."""
+
+
+class PrivateReadBudgetExceeded(ValueError):
+    """The storage worker exceeded its elapsed-time budget."""
+
+
+class ShikihoReadBusy(RuntimeError):
+    """The dedicated Shikiho read slots are occupied."""
+
+
+class ShikihoConfigurationError(RuntimeError):
+    """The dedicated Shikiho storage configuration is incomplete or invalid."""
+
+
 def _read_sync(key: str, limit: int, *, available_chunks: bool = False) -> bytes:
     if not _READ_SLOT.acquire(blocking=False):
         raise RuntimeError("private dividend reader is busy")
@@ -85,27 +101,27 @@ def _read_claimed(
         try:
             declared = response.get("ContentLength")
             if type(declared) is not int or not 0 < declared <= limit:
-                raise ValueError("invalid private object length")
+                raise PrivateObjectInvalid("invalid private object length")
             body = bytearray()
             read_available = _available_reader(stream) if available_chunks else None
             while True:
                 if time.monotonic() - started > READ_BUDGET_SECONDS:
-                    raise ValueError("private object elapsed budget")
+                    raise PrivateReadBudgetExceeded("private object elapsed budget")
                 # Never use a filling read(n): slow trickle must return control
                 # between available chunks, with the socket timeout still 10s.
                 size = min(AVAILABLE_CHUNK_BYTES, declared - len(body) + 1)
                 chunk = read_available(size) if read_available else stream.read(1)
                 if time.monotonic() - started > READ_BUDGET_SECONDS:
-                    raise ValueError("private object elapsed budget")
+                    raise PrivateReadBudgetExceeded("private object elapsed budget")
                 if not isinstance(chunk, bytes):
-                    raise ValueError("invalid private object chunk")
+                    raise PrivateObjectInvalid("invalid private object chunk")
                 if not chunk:
                     break
                 if len(chunk) > size or len(body) + len(chunk) > declared:
-                    raise ValueError("private object length mismatch")
+                    raise PrivateObjectInvalid("private object length mismatch")
                 body.extend(chunk)
             if len(body) != declared:
-                raise ValueError("private object length mismatch")
+                raise PrivateObjectInvalid("private object length mismatch")
             return bytes(body)
         finally:
             stream.close()
@@ -143,13 +159,15 @@ async def read_edinet_bytes(key: str, limit: int) -> bytes:
 
 def _read_shikiho_sync(key: str, limit: int) -> bytes:
     if not _SHIKIHO_READ_SLOT.acquire(blocking=False):
-        raise RuntimeError("private Shikiho reader is busy")
+        raise ShikihoReadBusy("private Shikiho reader is busy")
     try:
         values = {name: getattr(config, f"SHIKIHO_PRIVATE_R2_{name}") for name in (
             "BUCKET", "ENDPOINT", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY"
         )}
-        if not re.fullmatch(r"https://[a-f0-9]{32}(?:\.(?:eu|fedramp))?\.r2\.cloudflarestorage\.com", values["ENDPOINT"]):
-            raise ValueError("invalid Shikiho R2 endpoint")
+        if not all(values.values()) or not re.fullmatch(
+            r"https://[a-f0-9]{32}(?:\.(?:eu|fedramp))?\.r2\.cloudflarestorage\.com", values["ENDPOINT"]
+        ):
+            raise ShikihoConfigurationError("invalid or incomplete Shikiho R2 configuration")
         return _read_claimed(key, limit, available_chunks=True, private_config=(values, "auto"))
     finally:
         _SHIKIHO_READ_SLOT.release()
