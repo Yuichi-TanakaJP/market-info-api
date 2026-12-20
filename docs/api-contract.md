@@ -971,3 +971,7 @@ the batch binds to the record, issuer, disclosure, original URL and version.
 It returns `X-Content-SHA256`, `X-Source-Record-SHA256`, and private/no-store.
 An absent record or batch returns 404. A mismatched/corrupt record or batch
 returns 503. Both responses mean the source observation is unavailable.
+
+### Shikiho summary financial-industry metrics (parser v2)
+
+The existing query supports immutable parser v1 and v2 releases. V2 keeps the six common metrics and may return the distinct source metrics `operating_revenue` (営業収益), `ordinary_revenue` (経常収益), `net_business_profit` (業務純益), `net_insurance` (正味保険), `pretax_profit` (税前利益). An explicit metric filter accepts up to 11 names and returns `unresolved` when a requested measure was not stated in the release. An unfiltered v1 result retains its existing six metrics, and an unfiltered v2 result includes the available additional source metrics. Amounts are not substituted for a different financial measure.
