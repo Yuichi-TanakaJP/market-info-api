@@ -1,0 +1,42 @@
+substitutions:
+  _DEPLOY_MODE: verify-only
+  _SERVICE_NAME: market-info-api
+  _DEPLOY_REGION: asia-northeast1
+steps:
+  - id: Preflight
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: /usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3
+    args: [scripts/cloud_run_image_release.py, --mode, preflight-build, --project, "$PROJECT_ID"]
+  - id: Build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - asia-northeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-release/market-info-api:$BUILD_ID
+      - -f
+      - Dockerfile
+      - .
+  - id: Recheck
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: /usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3
+    args: [scripts/cloud_run_image_release.py, --mode, preflight-build, --project, "$PROJECT_ID"]
+  - id: Push
+    name: gcr.io/cloud-builders/docker
+    args: [push, 'asia-northeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-release/market-info-api:$BUILD_ID']
+  - id: Deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: /usr/lib/google-cloud-sdk/platform/bundledpythonunix/bin/python3
+    args:
+      - -m
+      - scripts.cloud_run_service_release
+      - --mode=${_DEPLOY_MODE}
+      - --project=$PROJECT_ID
+      - --service=${_SERVICE_NAME}
+      - --region=${_DEPLOY_REGION}
+      - --build-id=$BUILD_ID
+      - --commit=$COMMIT_SHA
+      - --trigger=$TRIGGER_NAME
+      - --branch=$BRANCH_NAME
+      - --location=$LOCATION
+options:
+  logging: CLOUD_LOGGING_ONLY

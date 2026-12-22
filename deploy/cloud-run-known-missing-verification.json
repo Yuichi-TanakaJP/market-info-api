@@ -1,0 +1,12 @@
+{
+  "observed": "2026-12-22",
+  "evidence": "Artifact Registry NOT_FOUND and current Cloud Run verification tag readback; Health Center historical verification image missing",
+  "revisions": {
+    "market-info-api-00105-yec": {
+      "image": "asia-northeast1-docker.pkg.dev/market-info-api/cloud-run-source-deploy/yuichi-tanakajp-market-info-api/market-info-api@sha256:20fe3089da67d60653c02b91396d24f20e2b05e4cc70ef27ffcf476b04a44fd9",
+      "tags": [
+        "edinet-financial-verify"
+      ]
+    }
+  }
+}
