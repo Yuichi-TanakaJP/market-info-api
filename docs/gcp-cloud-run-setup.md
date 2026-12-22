@@ -116,6 +116,18 @@ R2 credentials は対象 bucket の読み取り権限だけを持つ専用token�
 ## ビルドと配信の確認
 
 通常はmain更新でCloud Buildを起動する。Actionsは手動実行のみ。
+配備用トリガーはインラインの旧Build/Push/Deployから、リポジトリの `cloudbuild.yaml` を読み取る設定へ移行する。
+既存のDeveloper Connectリポジトリ、mainブランチ条件、トリガーID、リージョン、実行サービスアカウントを維持し、トリガーで `_DEPLOY_MODE=apply` を明示する。
+手動ビルドの既定はverify-only（本番サービス変更なし）。実際のCloud Buildで保護済みdigestとCloud Runのdry-runを検証する。
+Stock Notes・Market Infoと同一の `scripts/cloud_run_image_release.py` を利用し、`cloud-run-release/market-info-api:$BUILD_ID` にpushする前後でRegistryのimmutable tags・削除ポリシーなしを検証する。
+配備前に現行配信・最新リビジョン・検証タグの旧imageの存在/保持を確認し、明示的に確認された過去の検証専用欠落だけをexact revision/digest/tagで例外管理する。新規欠落、現行配信の欠落、保護不足は停止条件である。
+サービス配備は同一immutable digestを使用し、最新main・トリガーprovenance、resourceVersion、dry-run後の設定一致と配備後読戻しを確認する。既存trafficおよびタグ設定を維持する。
+
+移行時は現在のmain、稼働中build、トリガー設定を事前確認し、旧トリガーを一時停止してからレビュー済み変更をmergeする。
+トリガーをファイル参照へ変更し、停止中に別main更新がないことを照合した後、トリガーを再有効にしmerge SHAを指定する一回のビルドを起動する。
+既存の固定主配信は保護済み新revisionの検証後、承認された場合にのみ新revisionへ条件付きで切り替える。
+移行失敗時は古い保護済みrevisionの配信を維持し、トリガー設定とbuild履歴を確認して復旧する。旧経路を再開する場合も保護不足の再発を避けるため所有者の承認を得る。
+
 Cloud Buildも止めるコミットのスキップ指定は使わない。
 
 承認済みの配備前に対象merge SHA・旧revision・配信設定を控える。
