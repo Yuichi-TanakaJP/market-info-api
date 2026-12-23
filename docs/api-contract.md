@@ -975,3 +975,8 @@ returns 503. Both responses mean the source observation is unavailable.
 ### Shikiho summary financial-industry metrics (parser v2)
 
 The existing query supports immutable parser v1 and v2 releases. V2 keeps the six common metrics and may return the distinct source metrics `operating_revenue` (営業収益), `ordinary_revenue` (経常収益), `net_business_profit` (業務純益), `net_insurance` (正味保険), `pretax_profit` (税前利益). An explicit metric filter accepts up to 11 names and returns `unresolved` when a requested measure was not stated in the release. An unfiltered v1 result retains its existing six metrics, and an unfiltered v2 result includes the available additional source metrics. Amounts are not substituted for a different financial measure.
+
+
+### TDnet 財務観測完了証跡（private）
+
+`GET /private/tdnet/source-originals/financial-day-completion/{day}/{eligibility_as_of}/{extractor_version}` は既存の非公開原本認証を使う。日別公開一覧と同じSHAに固定された選定・財務観測完了証跡を `{ "completion": {...}, "selection": {...} }` として返す。日付範囲は最大7暦日。no-store、本文SHAヘッダーを返す。不存在404、選定競合や公開一覧変更409、不整合・通信障害503。読取専用で、承認・登録・財務採用の作用はない。

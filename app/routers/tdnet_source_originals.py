@@ -319,3 +319,93 @@ async def financial_reviewed_day(day: date):
         media_type="application/json",
         headers=_HEADERS | {"X-Content-SHA256": digest(body)},
     )
+
+
+@router.get(
+    "/financial-day-completion/{day}/{eligibility_as_of}/{extractor_version}",
+    dependencies=[Depends(require_key)],
+    response_class=Response,
+    summary="Read dated TDnet financial completion and exact original-selection evidence",
+)
+async def financial_day_completion(day: date, eligibility_as_of: date, extractor_version: str):
+    """Read the producer's immutable receipt and its selection for the current inventory."""
+    if not 0 <= (eligibility_as_of - day).days < 7 or not re.fullmatch(r"[1-9][0-9]{0,8}", extractor_version):
+        raise error(400, "invalid financial day selector")
+    day_key, as_of = day.isoformat(), eligibility_as_of.isoformat()
+    async with _gate:
+        try:
+            inventory = await get_disclosures_by_date(day_key, Response())
+            if inventory.get("target_date") != day_key:
+                raise ValueError("wrong inventory date")
+            sha = digest(canonical_bytes(inventory))
+            slot = f"{PREFIX}/selections/v1/current-tse-psg-v1/{as_of}/{day_key}/{sha}"
+            try:
+                await storage.read_bytes(slot + "/conflict.json", 1024)
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") != "NoSuchKey":
+                    raise
+            else:
+                raise error(409, "financial day selection conflict")
+            raw = await storage.read_bytes(slot + "/selection.json", 1024 * 1024)
+            selection = parse_object(raw, 1024 * 1024)
+            selection_sha = digest(raw)
+            receipt_key = (f"tdnet/financial-observations/v1/completed-scoped/v1/{day_key}/{sha}/"
+                           f"{selection_sha}/{extractor_version}.json")
+            body = await storage.read_bytes(receipt_key, 16 * 1024)
+            receipt = parse_object(body, 16 * 1024)
+            binding = {"target_date": day_key, "inventory_sha256": sha,
+                       "eligibility_as_of": as_of, "scope": "current-tse-psg-v1"}
+            if (canonical_bytes(selection) != raw or canonical_bytes(receipt) != body
+                    or any(selection.get(k) != v or receipt.get(k) != v for k, v in binding.items())
+                    or selection.get("schema_version") != "tdnet-original-selection-v1"
+                    or selection.get("eligibility_status") != "verified"
+                    or receipt.get("schema") != "tdnet-financial-observation-scoped-completion-v1"
+                    or receipt.get("selection_sha256") != selection_sha
+                    or receipt.get("extractor_version") != extractor_version):
+                raise ValueError("financial day evidence binding mismatch")
+            selection_fields = set(binding) | {"schema_version", "eligibility_status", "conflict_reserve_bytes",
+                "inventory_target_count", "target_count", "excluded_count", "eligible_indices", "excluded_indices",
+                "targets_sha256", "excluded_sha256"}
+            completion_fields = set(binding) | {"schema", "extractor_version", "selection_sha256", "full_inventory_count",
+                "inventory_count", "excluded_count", "observations", "generated_bytes"}
+            if (set(selection) != selection_fields or set(receipt) != completion_fields
+                or type(selection.get("conflict_reserve_bytes")) is not int
+                or selection["conflict_reserve_bytes"] != len(canonical_bytes({"conflict": True}))):
+                raise ValueError("invalid evidence fields")
+            partition = ("inventory_target_count", "target_count", "excluded_count")
+            if (any(type(selection.get(k)) is not int or selection[k] < 0 for k in partition)
+                or selection["inventory_target_count"] != selection["target_count"] + selection["excluded_count"]):
+                raise ValueError("invalid selection counts")
+            included, excluded = selection["eligible_indices"], selection["excluded_indices"]
+            if (not isinstance(included, list) or not isinstance(excluded, list)
+                or len(included) != selection["target_count"] or len(excluded) != selection["excluded_count"]
+                or any(type(i) is not int or not 0 <= i < selection["inventory_target_count"] for i in included+excluded)
+                or included != sorted(set(included)) or excluded != sorted(set(excluded))
+                or len(set(included+excluded)) != selection["inventory_target_count"]
+                or any(not isinstance(selection[k], str) or not re.fullmatch(r"[0-9a-f]{64}", selection[k]) for k in ("targets_sha256", "excluded_sha256"))):
+                raise ValueError("invalid selection partition")
+            counts = ("full_inventory_count", "inventory_count", "excluded_count", "observations", "generated_bytes")
+            if (any(type(receipt.get(k)) is not int or receipt[k] < 0 for k in counts)
+                or receipt["full_inventory_count"] != receipt["inventory_count"] + receipt["excluded_count"]):
+                raise ValueError("invalid completion counts")
+            # Do not serve a receipt if a concurrent selection conflict or inventory revision appeared.
+            try:
+                await storage.read_bytes(slot + "/conflict.json", 1024)
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") != "NoSuchKey":
+                    raise
+            else:
+                raise error(409, "financial day selection conflict")
+            latest = await get_disclosures_by_date(day_key, Response())
+            if digest(canonical_bytes(latest)) != sha:
+                raise error(409, "financial day inventory changed")
+            packet = canonical_bytes({"completion": receipt, "selection": selection})
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "NoSuchKey":
+                raise error(404, "financial day evidence not saved") from exc
+            raise error(503, "financial day evidence unavailable") from exc
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise error(503, "financial day evidence unavailable or invalid") from exc
+    return Response(packet, media_type="application/json", headers=_HEADERS | {"X-Content-SHA256": digest(packet)})
