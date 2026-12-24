@@ -11,6 +11,8 @@ steps:
     name: gcr.io/cloud-builders/docker
     args:
       - build
+      - --build-arg
+      - APP_SOURCE_COMMIT=$COMMIT_SHA
       - -t
       - asia-northeast1-docker.pkg.dev/$PROJECT_ID/cloud-run-release/market-info-api:$BUILD_ID
       - -f
