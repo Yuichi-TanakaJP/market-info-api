@@ -980,3 +980,17 @@ The existing query supports immutable parser v1 and v2 releases. V2 keeps the si
 ### TDnet 財務観測完了証跡（private）
 
 `GET /private/tdnet/source-originals/financial-day-completion/{day}/{eligibility_as_of}/{extractor_version}` は既存の非公開原本認証を使う。日別公開一覧と同じSHAに固定された選定・財務観測完了証跡を `{ "completion": {...}, "selection": {...} }` として返す。日付範囲は最大7暦日。no-store、本文SHAヘッダーを返す。不存在404、選定競合や公開一覧変更409、不整合・通信障害503。読取専用で、承認・登録・財務採用の作用はない。
+
+
+## Cloud Run実行版の観測
+
+通常の `/health` は従来どおり `{"status":"ok"}` を返す。
+明示的な `x-health-center-runtime-probe: 1` がある場合だけ、同じAPIプロセスの
+Python・連結OpenSSL・Expatを測り、構造化stdoutへ記録する。レスポンスに版や内部情報は足さない。
+同じ測定ID・時刻を使い、Cloud RunのK_REVISION/K_SERVICEと、Cloud Buildでimageへ固定した
+APP_SOURCE_COMMITを束縛する。識別情報が欠ける・版形式が不正・ログ書込に失敗する場合、
+観測を確定せずhealth応答は変えない。環境変数一覧・資格情報・業務データは記録しない。
+
+Health Centerはproviderの現在の通常traffic・Ready・digest・commitとログを照合し、
+同じ計測の3項目がそろった場合だけ、その通常trafficの実行版未確認を解消する。
+タグ付き検証revision、別Job、SBOM全体、CVEの非該当を保証する観測ではない。

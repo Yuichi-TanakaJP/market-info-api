@@ -14,5 +14,8 @@ RUN pip install --no-cache-dir -r requirements.lock
 COPY app/ ./app/
 RUN python -m compileall -q /app/app
 
+ARG APP_SOURCE_COMMIT
+ENV APP_SOURCE_COMMIT=$APP_SOURCE_COMMIT
+
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
