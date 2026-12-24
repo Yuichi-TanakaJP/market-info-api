@@ -593,3 +593,37 @@ def test_reviewed_day_is_private_and_dated(saved, monkeypatch):
         assert client.get(path, headers=AUTH).status_code == 409
         objects[key] = canonical_bytes(packet | {"date": "2026-12-15"})
         assert client.get(path, headers=AUTH).status_code == 503
+
+
+def test_financial_day_completion_exact_selection_and_receipt(saved, monkeypatch):
+    _, _, _, _, objects, reads = saved
+    day = "2026-12-21"
+    inventory = {"target_date": day, "source": "tdnet_timely_disclosure_list", "total_count": 0, "items": []}
+    async def current(*args):
+        return inventory
+    monkeypatch.setattr(mod, "get_disclosures_by_date", current)
+    sha = digest(canonical_bytes(inventory))
+    binding = {"target_date": day, "eligibility_as_of": day, "scope": "current-tse-psg-v1", "inventory_sha256": sha}
+    selection = dict(binding, schema_version="tdnet-original-selection-v1", eligibility_status="verified", inventory_target_count=0,
+                     target_count=0, excluded_count=0, eligible_indices=[], excluded_indices=[], conflict_reserve_bytes=len(canonical_bytes({"conflict":True})),
+                     targets_sha256=digest(b"[]"), excluded_sha256=digest(b"[]"))
+    selection_body = canonical_bytes(selection)
+    slot = f"{mod.PREFIX}/selections/v1/current-tse-psg-v1/{day}/{day}/{sha}"
+    receipt_key = f"tdnet/financial-observations/v1/completed-scoped/v1/{day}/{sha}/{digest(selection_body)}/1.json"
+    receipt = dict(binding, schema="tdnet-financial-observation-scoped-completion-v1", selection_sha256=digest(selection_body),
+                   extractor_version="1", full_inventory_count=0, inventory_count=0, excluded_count=0, observations=0, generated_bytes=0)
+    objects[slot+"/selection.json"] = selection_body
+    objects[receipt_key] = canonical_bytes(receipt)
+    path = f"/private/tdnet/source-originals/financial-day-completion/{day}/{day}/1"
+    with TestClient(app) as client:
+        assert client.get(path).status_code in (401,403)
+        response = client.get(path, headers=AUTH)
+        assert response.status_code == 200
+        assert response.json() == {"completion": receipt, "selection": selection}
+        assert response.headers["x-content-sha256"] == digest(response.content)
+        objects.pop(receipt_key)
+        assert client.get(path, headers=AUTH).status_code == 404
+        objects[receipt_key] = canonical_bytes(receipt | {"inventory_count": 1})
+        assert client.get(path, headers=AUTH).status_code == 503
+        objects[slot+"/conflict.json"] = b'{"conflict":true}'
+        assert client.get(path, headers=AUTH).status_code == 409

@@ -241,3 +241,8 @@ Reviewed source-only Yutai V2: `GET /private/yutai/normalized/releases/{sha256}/
 
 ### EDINETの非公開財務データ
 `GET /private/edinet/financials/{doc_id}/{artifact_sha256}` は認証付きの版指定読取です。Market Infoが保存した会計期間付き財務JSONを返します。認証とR2接続の環境変数は、利用前に専用の読取権限へ設定します。
+
+
+### TDnet 財務観測完了証跡（private）
+
+`GET /private/tdnet/source-originals/financial-day-completion/{day}/{eligibility_as_of}/{extractor_version}` は既存の非公開原本認証を使う。日別公開一覧と同じSHAに固定された選定・財務観測完了証跡を `{ "completion": {...}, "selection": {...} }` として返す。日付範囲は最大7暦日。no-store、本文SHAヘッダーを返す。不存在404、選定競合や公開一覧変更409、不整合・通信障害503。読取専用で、承認・登録・財務採用の作用はない。

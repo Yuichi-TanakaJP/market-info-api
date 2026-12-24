@@ -1261,3 +1261,8 @@ curl -X POST -H "Authorization: Bearer $SHIKIHO_API_KEY" -H 'Content-Type: appli
 ```
 
 上記はv1形式の例。v2では金融業固有指標も選択できる（`operating_revenue`, `ordinary_revenue`, `net_business_profit`, `net_insurance`, `pretax_profit`）。`not_saved` は選択releaseに含まれない銘柄。次ページでは返却の `release_id`、`query_fingerprint`、`next_offset` を同一検索条件とともに渡す。private,no-storeで保存本文の再配信をしない。
+
+
+### TDnet 財務観測完了証跡（private）
+
+`GET /private/tdnet/source-originals/financial-day-completion/{day}/{eligibility_as_of}/{extractor_version}` は既存の非公開原本認証を使う。日別公開一覧と同じSHAに固定された選定・財務観測完了証跡を `{ "completion": {...}, "selection": {...} }` として返す。日付範囲は最大7暦日。no-store、本文SHAヘッダーを返す。不存在404、選定競合や公開一覧変更409、不整合・通信障害503。読取専用で、承認・登録・財務採用の作用はない。
