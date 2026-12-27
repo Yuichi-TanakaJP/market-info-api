@@ -26,12 +26,14 @@ from app.dividend_source_storage import (
 )
 
 from app.shikiho_summary import (
-    MAX_MANIFEST_BYTES, MAX_RELEASE_BYTES, Manifest, Release, SummaryPage, SummaryQuery, make_page, unique_json,
+    MAX_MANIFEST_BYTES, MAX_PAGE_SHARDS, MAX_RELEASE_BYTES, Manifest, Release, ReleaseIndex,
+    SummaryPage, SummaryQuery, decode_unique_json, make_page, unique_json,
 )
 
 router = APIRouter(prefix="/private/shikiho", tags=["private-shikiho"])
 _bearer = HTTPBearer(auto_error=False)
 _CODE = r"^[0-9][0-9A-Z]{3}$"
+_SUMMARY_DEADLINE_SECONDS = 36
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -156,6 +158,73 @@ async def get_shikiho(
     return record
 
 
+async def _sharded_page(
+    index: ReleaseIndex, query: SummaryQuery, prefix: str, release_id: str, request_id: str, started: float,
+) -> bytes:
+    if index.edition_date.isoformat() != query.edition_date:
+        raise ValueError("index edition mismatch")
+    shard_for_code = {code: shard for shard in index.shards for code in shard.codes}
+    loaded = set()
+    records = {}
+    end = min(query.offset + query.limit, len(query.codes))
+    for position in range(query.offset, end):
+        shard = shard_for_code.get(query.codes[position])
+        if shard is None or shard.sha256 in loaded:
+            continue
+        if len(loaded) == MAX_PAGE_SHARDS:
+            end = position
+            break
+        body = await _read(
+            f"{prefix}/shards/{shard.sha256}.json", MAX_RELEASE_BYTES, request_id, started,
+            missing_allowed=False,
+        )
+        if hashlib.sha256(body).hexdigest() != shard.sha256:
+            raise ValueError("shard hash mismatch")
+        release = Release.model_validate_json(unique_json(body))
+        if (
+            release.edition_date != index.edition_date or release.parser_version != index.parser_version
+            or [record.code for record in release.records] != shard.codes
+        ):
+            raise ValueError("shard does not match index")
+        loaded.add(shard.sha256)
+        records.update((record.code, record) for record in release.records)
+    return make_page(query, release_id, index.parser_version, records, stop_before=end)
+
+
+async def _read_summary_page(query: SummaryQuery, request_id: str, started: float) -> bytes:
+    prefix = f"shikiho/summary/{query.edition_date}"
+    release_id = query.release_id
+    if release_id is None:
+        raw_manifest = await _read(f"{prefix}/manifest.json", MAX_MANIFEST_BYTES, request_id, started)
+        try:
+            manifest = Manifest.model_validate_json(unique_json(raw_manifest))
+            if manifest.edition_date.isoformat() != query.edition_date:
+                raise ValueError("manifest edition mismatch")
+        except (ValueError, RecursionError):
+            raise _failure(request_id, started, 503, "invalid_data", "validation") from None
+        release_id = manifest.release_id
+    if query.query_fingerprint is not None and query.query_fingerprint != query.fingerprint(release_id):
+        raise _failure(request_id, started, 422, "invalid_input", "validation", "query fingerprint mismatch")
+    body = await _read(
+        f"{prefix}/releases/{release_id}.json", MAX_RELEASE_BYTES, request_id, started, missing_allowed=query.release_id is not None,
+    )
+    try:
+        if hashlib.sha256(body).hexdigest() != release_id:
+            raise ValueError("release hash mismatch")
+        document = decode_unique_json(body)
+        if isinstance(document, dict) and document.get("schema_version") == 2:
+            index = ReleaseIndex.model_validate_json(body)
+            return await _sharded_page(index, query, prefix, release_id, request_id, started)
+        else:
+            release = Release.model_validate_json(body)
+            if release.edition_date.isoformat() != query.edition_date:
+                raise ValueError("release edition mismatch")
+            indexed = {record.code: record for record in release.records}
+            return make_page(query, release_id, release.parser_version, indexed)
+    except (ValueError, RecursionError):
+        raise _failure(request_id, started, 503, "invalid_data", "validation") from None
+
+
 @router.post(
     "/summary/query", response_model=SummaryPage, summary="保存済み四季報数値の版指定検索",
     openapi_extra={"requestBody": {"required": True, "content": {
@@ -179,30 +248,10 @@ async def query_shikiho_summary(
         query = SummaryQuery.model_validate_json(unique_json(bytes(payload)))
     except (ValueError, RecursionError):
         raise _failure(request_id, started, 422, "invalid_input", "validation", "invalid summary query") from None
-    prefix = f"shikiho/summary/{query.edition_date}"
-    release_id = query.release_id
-    if release_id is None:
-        raw_manifest = await _read(f"{prefix}/manifest.json", MAX_MANIFEST_BYTES, request_id, started)
-        try:
-            manifest = Manifest.model_validate_json(unique_json(raw_manifest))
-            if manifest.edition_date.isoformat() != query.edition_date:
-                raise ValueError("manifest edition mismatch")
-        except (ValueError, RecursionError):
-            raise _failure(request_id, started, 503, "invalid_data", "validation") from None
-        release_id = manifest.release_id
-    if query.query_fingerprint is not None and query.query_fingerprint != query.fingerprint(release_id):
-        raise _failure(request_id, started, 422, "invalid_input", "validation", "query fingerprint mismatch")
-    body = await _read(
-        f"{prefix}/releases/{release_id}.json", MAX_RELEASE_BYTES, request_id, started, missing_allowed=query.release_id is not None,
-    )
     try:
-        if hashlib.sha256(body).hexdigest() != release_id:
-            raise ValueError("release hash mismatch")
-        release = Release.model_validate_json(unique_json(body))
-        if release.edition_date.isoformat() != query.edition_date:
-            raise ValueError("release edition mismatch")
-        result = make_page(query, release_id, release)
-    except (ValueError, RecursionError):
-        raise _failure(request_id, started, 503, "invalid_data", "validation") from None
+        async with asyncio.timeout(_SUMMARY_DEADLINE_SECONDS):
+            result = await _read_summary_page(query, request_id, started)
+    except TimeoutError:
+        raise _failure(request_id, started, 503, "timeout", "storage") from None
     _diagnostic(request_id, started, status=200, reason="ok", stage="validation")
     return Response(result, media_type="application/json", headers={"X-Request-ID": request_id})

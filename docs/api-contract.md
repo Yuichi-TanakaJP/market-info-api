@@ -972,6 +972,18 @@ It returns `X-Content-SHA256`, `X-Source-Record-SHA256`, and private/no-store.
 An absent record or batch returns 404. A mismatched/corrupt record or batch
 returns 503. Both responses mean the source observation is unavailable.
 
+For a sharded edition the unchanged manifest points to an immutable
+`schema_version: 2` index under `releases/<release_id>.json`. Its full
+SHA-256 is the release ID. The sorted nonoverlapping code groups resolve to
+`shards/<sha256>.json`, each holding the existing v1 envelope with the same
+edition and parser. The API checks the index hash, each accessed shard's
+hash and exact code membership before serving values. An absent indexed
+shard is invalid data. An unlisted code is `not_saved`. A page reads at
+most two distinct shards and may continue earlier than its requested item
+limit. The response remains schema v1 and the existing query fingerprint
+works across continuation. Legacy single-object releases remain readable. The summary request has a
+36-second aggregate storage deadline, including manifest and index reads.
+
 ### Shikiho summary financial-industry metrics (parser v2)
 
 The existing query supports immutable parser v1 and v2 releases. V2 keeps the six common metrics and may return the distinct source metrics `operating_revenue` (営業収益), `ordinary_revenue` (経常収益), `net_business_profit` (業務純益), `net_insurance` (正味保険), `pretax_profit` (税前利益). An explicit metric filter accepts up to 11 names and returns `unresolved` when a requested measure was not stated in the release. An unfiltered v1 result retains its existing six metrics, and an unfiltered v2 result includes the available additional source metrics. Amounts are not substituted for a different financial measure.

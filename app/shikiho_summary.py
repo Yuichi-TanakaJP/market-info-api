@@ -12,6 +12,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 MAX_RELEASE_BYTES = 2 * 1024 * 1024
 MAX_MANIFEST_BYTES = 4096
 MAX_PAGE_BYTES = 28 * 1024
+MAX_PAGE_SHARDS = 2
 Code = Annotated[str, Field(pattern=r"^[0-9][0-9A-Z]{3}$")]
 Sha = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 Month = Annotated[str, Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")]
@@ -125,6 +126,29 @@ class Release(StrictModel):
         return self
 
 
+class ShardDescriptor(StrictModel):
+    sha256: Sha
+    codes: list[Code] = Field(min_length=1, max_length=10_000)
+
+
+class ReleaseIndex(StrictModel):
+    schema_version: Annotated[int, Field(ge=2, le=2)]
+    edition_date: date
+    source: Literal["sbi-shikiho"]
+    parser_version: Literal["shikiho-summary-v1", "shikiho-summary-v2"]
+    shards: list[ShardDescriptor] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def coverage(self):
+        codes = [code for shard in self.shards for code in shard.codes]
+        if (
+            len(codes) > 10_000 or codes != sorted(set(codes))
+            or len({shard.sha256 for shard in self.shards}) != len(self.shards)
+        ):
+            raise ValueError("invalid shard index coverage")
+        return self
+
+
 class SummaryQuery(StrictModel):
     codes: list[Code] = Field(min_length=1, max_length=100)
     edition_date: Annotated[str, Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
@@ -193,9 +217,13 @@ def _unique_object(pairs):
     return result
 
 
+def decode_unique_json(body: bytes):
+    return json.loads(body, object_pairs_hook=_unique_object)
+
+
 def unique_json(body: bytes) -> bytes:
-    # Parse once to detect duplicate keys before strict Pydantic JSON validation.
-    json.loads(body, object_pairs_hook=_unique_object)
+    # Detect duplicate keys before strict Pydantic JSON validation.
+    decode_unique_json(body)
     return body
 
 
@@ -208,16 +236,21 @@ def _matches(row: dict, query: SummaryQuery) -> bool:
             and (query.origins is None or row["origin"] in query.origins))
 
 
-def make_page(query: SummaryQuery, release_id: str, release: Release) -> bytes:
-    indexed = {record.code: record for record in release.records}
+def make_page(
+    query: SummaryQuery, release_id: str, parser_version: str,
+    indexed: dict[str, SummaryRecord], *, stop_before: int | None = None,
+) -> bytes:
     result = {
         "schema_version": 1, "edition_date": query.edition_date, "release_id": release_id,
-        "query_fingerprint": query.fingerprint(release_id), "source": release.source,
-        "parser_version": release.parser_version, "requested_count": len(query.codes),
+        "query_fingerprint": query.fingerprint(release_id), "source": "sbi-shikiho",
+        "parser_version": parser_version, "requested_count": len(query.codes),
         "offset": query.offset, "next_offset": None, "items": [],
     }
     body = b""
-    for index in range(query.offset, min(query.offset + query.limit, len(query.codes))):
+    end = min(query.offset + query.limit, len(query.codes))
+    if stop_before is not None:
+        end = min(end, stop_before)
+    for index in range(query.offset, end):
         code = query.codes[index]
         record = indexed.get(code)
         projected = record.model_dump(mode="json") if record is not None else None
