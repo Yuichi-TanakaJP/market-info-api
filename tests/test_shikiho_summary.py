@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import os
 from unittest.mock import AsyncMock
@@ -240,3 +241,105 @@ def test_v2_rejects_unknown_layout_or_conflated_metric(monkeypatch, extra):
     install(monkeypatch, payload)
     result = TestClient(app).post(URL, json={"codes": ["123A"], "edition_date": EDITION}, headers=AUTH)
     assert result.status_code == 503 and result.headers["X-Shikiho-Error"] == "invalid_data"
+
+def install_shards(monkeypatch, index_edit=lambda value: value, shard_edit=lambda parts: parts):
+    prefix = f"shikiho/summary/{EDITION}"
+    bodies = [json_bytes(artifact([code])) for code in ("1201", "1301", "1401")]
+    descriptors = [
+        {"sha256": hashlib.sha256(body).hexdigest(), "codes": [code]}
+        for code, body in zip(("1201", "1301", "1401"), bodies)
+    ]
+    index = index_edit({
+        "schema_version": 2, "edition_date": EDITION, "source": "sbi-shikiho",
+        "parser_version": "shikiho-summary-v1", "shards": descriptors,
+    })
+    encoded = json_bytes(index)
+    release = hashlib.sha256(encoded).hexdigest()
+    shards = shard_edit({
+        f"{prefix}/shards/{shard['sha256']}.json": body
+        for shard, body in zip(descriptors, bodies)
+    })
+    objects = {
+        f"{prefix}/manifest.json": json_bytes({
+            "schema_version": 1, "edition_date": EDITION, "release_id": release,
+        }),
+        f"{prefix}/releases/{release}.json": encoded,
+        **shards,
+    }
+
+    async def read(key, limit):
+        if key not in objects:
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+        assert len(objects[key]) <= limit
+        return objects[key]
+
+    reader = AsyncMock(side_effect=read)
+    monkeypatch.setattr(config, "SHIKIHO_API_KEY", "fixture-token")
+    monkeypatch.setattr(shikiho, "read_shikiho_bytes", reader)
+    return release, reader
+
+
+def test_sharded_summary_reads_only_needed_parts_and_preserves_page_order(monkeypatch):
+    release, reader = install_shards(monkeypatch)
+    client = TestClient(app)
+    body = {"edition_date": EDITION, "codes": ["1401", "1101", "1201", "1301"], "limit": 20}
+    response = client.post(URL, json=body, headers=AUTH)
+    assert response.status_code == 200
+    first = response.json()
+    assert [item["code"] for item in first["items"]] == ["1401", "1101", "1201"]
+    assert first["items"][1]["status"] == "not_saved"
+    assert first["next_offset"] == 3
+    assert first["release_id"] == release
+    assert reader.await_count == 4  # manifest, index, and two requested shards
+    reader.reset_mock()
+    body.update(release_id=release, query_fingerprint=first["query_fingerprint"], offset=3)
+    second = client.post(URL, json=body, headers=AUTH).json()
+    assert second["next_offset"] is None
+    assert [item["code"] for item in second["items"]] == ["1301"]
+    assert reader.await_count == 2  # pinned index and remaining shard
+
+
+@pytest.mark.parametrize("failure", ["missing", "wrong_hash", "coverage", "wrong_edition", "float_version"])
+def test_sharded_summary_fails_closed(monkeypatch, failure):
+    def edit_index(index):
+        if failure == "coverage":
+            index["shards"][0]["codes"] += ["1202"]
+        if failure == "wrong_edition":
+            index["edition_date"] = "2026-12-16"
+        if failure == "float_version":
+            index["schema_version"] = 2.0
+        return index
+
+    def edit_shards(shards):
+        key = next(iter(shards))
+        if failure == "missing":
+            del shards[key]
+        if failure == "wrong_hash":
+            shards[key] += b" "
+        return shards
+
+    release, _ = install_shards(monkeypatch, edit_index, edit_shards)
+    response = TestClient(app).post(URL, headers=AUTH, json={
+        "edition_date": EDITION, "codes": ["1201"], "release_id": release,
+    })
+    assert response.status_code == 503
+    assert response.headers["X-Shikiho-Error"] == "invalid_data"
+
+
+def test_sharded_summary_deadline_includes_manifest_and_index(monkeypatch):
+    _, reader = install_shards(monkeypatch)
+    original = reader.side_effect
+
+    async def read(key, limit):
+        if "/releases/" in key:
+            await asyncio.sleep(1)
+        return await original(key, limit)
+
+    reader.side_effect = read
+    monkeypatch.setattr(shikiho, "_SUMMARY_DEADLINE_SECONDS", 0.05)
+    response = TestClient(app).post(URL, headers=AUTH, json={
+        "edition_date": EDITION, "codes": ["1201"],
+    })
+    assert response.status_code == 503
+    assert response.headers["X-Shikiho-Error"] == "timeout"
+    assert reader.await_count == 2
