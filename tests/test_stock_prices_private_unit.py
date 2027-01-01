@@ -321,3 +321,26 @@ def test_snapshot_length_limit_precedes_record_validation(artifact):
     errors = exc_info.value.errors()
     assert len(errors) == 1
     assert errors[0]["type"] == "too_long"
+
+
+def test_by_code_preserves_confirmed_dates_and_unverified_rows(api, artifact):
+    client, read = api
+    record = artifact["records"][0]
+    response_body = {
+        "schema_version": 1, "generated_at": "2026-11-27T17:00:00+09:00", "record_count": 2,
+        "records": [
+            {"code": record["code"], "price_jpy": record["price_jpy"],
+             "trading_date": artifact["trading_date"], "price_status": "available"},
+            {"code": "672A", "price_jpy": None, "trading_date": None, "price_status": "not_verified"},
+        ],
+    }
+    read.return_value = response_body
+    assert client.get("/stock-prices/by-code/latest").status_code == 401
+    read.assert_not_awaited()
+    response = client.get("/stock-prices/by-code/latest", headers=_AUTH)
+    assert response.status_code == 200
+    assert response.json()["records"] == response_body["records"]
+    assert response.headers["Cache-Control"] == _NO_STORE
+    read.assert_awaited_once_with("stock-prices/by-code/latest.json")
+    response_body["records"][1]["code"] = record["code"]
+    assert client.get("/stock-prices/by-code/latest", headers=_AUTH).status_code == 502

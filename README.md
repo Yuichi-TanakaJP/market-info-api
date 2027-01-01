@@ -54,6 +54,7 @@ market_info が生成した JSON を mini-tools に提供する薄い API レイ
 | `GET /yutai/launch-display/manifest` | 優待ローンチ表示用 manifest（Bearer 認証必須・Private R2） |
 | `GET /yutai/launch-display/monthly/{year_month}` | 指定月の優待ローンチ表示用データ（Bearer 認証必須・Private R2） |
 | `GET /stock-prices/latest`, `GET /stock-prices/{trading_date}` | 統合株価（専用 Bearer 認証・Private R2） |
+| `GET /stock-prices/by-code/latest` | 銘柄別の最新確認株価と取引日（統合株価 Bearer 認証） |
 | `GET /yutai/stock-prices/latest` | 優待向け最新株価（Bearer 認証必須・Private R2） |
 | `GET /stock-master/latest` | 銘柄マスター（最新） |
 | `GET /reference/jpx-listed-companies/latest` | JPX上場銘柄の正規化済み最新スナップショット |
