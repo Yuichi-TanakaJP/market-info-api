@@ -276,38 +276,11 @@ Authorization: Bearer <YUTAI_STOCK_PRICES_API_KEY>
 Bearer token は mini-tools backend だけが付与する。ブラウザーからこの endpoint を
 直接呼ばない。
 
-### 優待向け最新株価（Private）
+### 旧優待株価の廃止
 
-```http
-GET /yutai/stock-prices/latest
-Authorization: Bearer <YUTAI_STOCK_PRICES_API_KEY>
-```
+`GET /yutai/stock-prices/latest` は、旧Bearer認証に成功した場合に HTTP 410 と
+`detail.replacement: /stock-prices/by-code/latest` を返します。現在株価には、共通API用の認証で移行先を利用してください。
 
-```json
-{
-  "schema_version": 1,
-  "scope_month": "2026-07",
-  "generated_at": "2026-07-20T06:05:04+00:00",
-  "provider": "yahoo_finance_chart",
-  "source_batch_dates": ["2026-07-19", "2026-07-20"],
-  "record_count": 2,
-  "success_count": 1,
-  "records": [
-    {
-      "code": "1000",
-      "target_months": ["2026-07"],
-      "status": "ok",
-      "price": 100.5,
-      "price_date": "2026-07-17",
-      "fetched_at": "2026-07-20T05:50:00+00:00",
-      "error_code": null
-    }
-  ]
-}
-```
-
-Bearer token は mini-tools backend だけが付与する。ブラウザーからこの endpoint を
-直接呼ばない。
 
 ### 銘柄マスター
 
@@ -998,7 +971,7 @@ Use the existing `/ranking/manifest`, `/nikkei/manifest`, `/topix33/manifest` th
 
 `/investor-flow/latest`, `/investor-flow/manifest`, `/investor-flow/analysis/latest`, `/investor-flow/analysis/manifest` はAPI内TTL30秒、HTTP no-store。R2への取得はno-cacheで再検証する。週指定snapshotの24時間TTLは維持する。失敗した再検証を古い値による成功に置き換えない。画面の60秒確認と合わせ、通常の公開完了から約90秒＋通信時間以内を更新目標とする（SLA実測ではない）。APIの再配備を通常更新の手順にしない。
 
-優待株価 `/yutai/stock-prices/latest` のAPI内TTLは30秒。認証とprivate, no-storeは維持し、他の優待endpointのTTLは変更しない。
+旧優待株価の410応答は認証付きで `private, no-store` を返します。
 
 
 ### TDNETの公開更新と取得確認
