@@ -1009,4 +1009,4 @@ Health Centerはproviderの現在の通常traffic・Ready・digest・commitと�
 
 ### 銘柄別の統合株価
 
-`GET /stock-prices/by-code/latest` は Private R2 の銘柄別最新版を返します。更新単位は銘柄と取引日です。統合株価 Bearer 認証が必要です。未確認銘柄は `price_status: not_verified` とし、価格と取引日は `null` です。欠落時は 404、保存先未設定時は 503、取得・検証失敗時は 502 です。
+`GET /stock-prices/by-code/latest` は Private R2 の銘柄別最新版を返します。更新単位は銘柄と取引日です。統合株価 Bearer 認証が必要です。未確認銘柄は `price_status: not_verified` とし、価格と取引日は `null` です。銘柄ごとの `source` と、全銘柄版を識別する `snapshot_sha256` を返します。任意の `code` で抽出しても識別子は変わりません。欠落時は 404、保存先未設定時は 503、取得・検証失敗時は 502 です。
