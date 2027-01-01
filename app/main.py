@@ -99,7 +99,7 @@ app = FastAPI(
         "| `/yutai/launch-display/latest` | 月次 | 可変（6時間・private） |\n"
         "| `/yutai/launch-display/manifest` | 月次 | 可変（6時間・private） |\n"
         "| `/yutai/launch-display/monthly/{year_month}` | 月次 | 可変（6時間・private） |\n"
-        "| `/yutai/stock-prices/latest` | 日次 | 可変（30秒・private） |\n"
+        "| `/yutai/stock-prices/latest` | 廃止 | 認証付き410・共通株価APIへ移行 |\n"
         "| `/stock-prices/latest`, `/stock-prices/{trading_date}` | ソース反映時 | Private R2から毎回取得（no-store） |\n"
         "| `/stock-master/latest` | publish 時 | 可変（6時間） |\n"
         "| `/reference/jpx-listed-companies/latest`, `/manifest` | 月次publish時 | 可変（6時間） |\n"

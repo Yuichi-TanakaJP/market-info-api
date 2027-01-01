@@ -6,7 +6,6 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 
 
@@ -63,21 +62,20 @@ def test_latest_rejects_invalid_bearer_token(private_client):
     assert response.status_code == 401
 
 
-def test_latest_returns_real_artifact_shape(private_client):
-    payload = _payload()
-    with patch(
-        "app.routers.yutai_stock_prices.cache.get_manifest",
-        new=AsyncMock(return_value=payload),
-    ) as get_manifest:
+def test_retired_latest_requires_no_r2_access(private_client):
+    with patch("app.private_r2.fetch_json", new=AsyncMock()) as fetch:
         response = private_client.get(
             "/yutai/stock-prices/latest",
             headers={"Authorization": "Bearer test-server-secret"},
         )
 
-    assert response.status_code == 200
-    assert response.json() == payload
+    assert response.status_code == 410
+    assert response.json()["detail"] == {
+        "error": "endpoint_retired",
+        "replacement": "/stock-prices/by-code/latest",
+    }
     assert response.headers["cache-control"] == "private, no-store"
-    get_manifest.assert_awaited_once()
+    fetch.assert_not_awaited()
 
 
 def test_latest_fails_closed_when_server_secret_is_missing(
@@ -92,56 +90,6 @@ def test_latest_fails_closed_when_server_secret_is_missing(
     )
 
     assert response.status_code == 503
-    assert response.headers["cache-control"] == "private, no-store"
-
-
-def test_latest_fails_closed_when_private_r2_is_not_configured(private_client):
-    with patch(
-        "app.routers.yutai_stock_prices.cache.get_manifest",
-        new=AsyncMock(
-            side_effect=RuntimeError(
-                "missing required env var: YUTAI_STOCK_PRICES_PRIVATE_BUCKET"
-            )
-        ),
-    ):
-        response = private_client.get(
-            "/yutai/stock-prices/latest",
-            headers={"Authorization": "Bearer test-server-secret"},
-        )
-
-    assert response.status_code == 503
-    assert response.headers["cache-control"] == "private, no-store"
-
-
-@pytest.mark.parametrize(
-    ("error_code", "expected_status"),
-    [
-        ("NoSuchKey", 404),
-        ("NoSuchBucket", 502),
-    ],
-)
-def test_latest_distinguishes_missing_object_from_missing_bucket(
-    private_client,
-    error_code,
-    expected_status,
-):
-    upstream_error = ClientError(
-        {
-            "Error": {"Code": error_code, "Message": error_code},
-            "ResponseMetadata": {"HTTPStatusCode": 404},
-        },
-        "GetObject",
-    )
-    with patch(
-        "app.routers.yutai_stock_prices.cache.get_manifest",
-        new=AsyncMock(side_effect=upstream_error),
-    ):
-        response = private_client.get(
-            "/yutai/stock-prices/latest",
-            headers={"Authorization": "Bearer test-server-secret"},
-        )
-
-    assert response.status_code == expected_status
     assert response.headers["cache-control"] == "private, no-store"
 
 

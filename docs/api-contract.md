@@ -94,7 +94,7 @@ API が正常時はローカル JSON を使わないこと（stale データ混�
 | `/yutai/manifest`, `/yutai/monthly/*` | 月次 | 月初に publish |
 | `/yutai/launch-display/*` | 月次・随時 | Private R2 の launch-display JSON を返す。サーバー cache は6時間 |
 | `/stock-prices/latest`, `/stock-prices/{trading_date}` | 価格ソース反映時 | 毎回 Private R2 から取得。日付指定も同日に更新される |
-| `/yutai/stock-prices/latest` | 日次 | Private R2 の latest を返す。サーバー cache は30秒 |
+| `/yutai/stock-prices/latest` | 廃止 | 認証後に410と移行先 `/stock-prices/by-code/latest` を返す |
 | `/stock-master/latest` | publish 時 | 銘柄マスター生成・publish 時。latest-only reference |
 | `/market-rankings/market-cap/*` | 月次 | 月初に publish |
 | `/market-rankings/dividend-yield/*` | 月次 | 月初に publish |
