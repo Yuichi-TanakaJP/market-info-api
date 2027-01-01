@@ -27,6 +27,8 @@ jobs:
 
       - name: Test
         run: pytest
+        env:
+          R2_PUBLIC_BASE_URL: https://r2.example.com
 
       - name: App import check
         run: python -c "from app.main import app; assert app.title == 'market-info-api'"
