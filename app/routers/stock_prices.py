@@ -1,6 +1,7 @@
 """Read the owner's unified Japanese stock-price snapshots."""
 
 from datetime import date
+from hashlib import sha256
 from hmac import compare_digest
 from typing import Annotated, Literal
 
@@ -128,6 +129,7 @@ class LatestPriceByCode(StockPrice):
     price_jpy: float | None = Field(default=None, strict=True, gt=0, allow_inf_nan=False)
     trading_date: str | None = Field(default=None, pattern=_ISO_DAY)
     price_status: Literal["available", "not_verified"]
+    source: str | None = Field(default=None, max_length=2048)
 
     @model_validator(mode="after")
     def check_price_and_date(self):
@@ -154,12 +156,29 @@ class LatestPricesByCode(BaseModel):
         return self
 
 
-@router.get("/by-code/latest", response_model=LatestPricesByCode, dependencies=[Depends(require_key)])
-async def latest_by_code() -> LatestPricesByCode:
+class LatestPricesByCodeResponse(BaseModel):
+    schema_version: Literal[1] = 1
+    generated_at: AwareDatetime
+    snapshot_sha256: str
+    record_count: int
+    records: list[LatestPriceByCode]
+
+
+@router.get("/by-code/latest", response_model=LatestPricesByCodeResponse, dependencies=[Depends(require_key)])
+async def latest_by_code(
+    code: Annotated[str | None, Query(pattern=_CODE)] = None,
+) -> LatestPricesByCodeResponse:
     """Read the newest verified quote per code from the unified price namespace."""
     try:
         raw = await private_r2.fetch_stock_prices_json("stock-prices/by-code/latest.json")
-        return LatestPricesByCode.model_validate(raw)
+        snapshot = LatestPricesByCode.model_validate(raw)
+        records = snapshot.records if code is None else [row for row in snapshot.records if row.code == code]
+        return LatestPricesByCodeResponse(
+            generated_at=snapshot.generated_at,
+            snapshot_sha256=sha256(snapshot.model_dump_json().encode()).hexdigest(),
+            record_count=len(records),
+            records=records,
+        )
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") == "NoSuchKey":
             raise HTTPException(404, "stock price snapshot not found") from None

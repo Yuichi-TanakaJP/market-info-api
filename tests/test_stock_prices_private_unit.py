@@ -330,8 +330,8 @@ def test_by_code_preserves_confirmed_dates_and_unverified_rows(api, artifact):
         "schema_version": 1, "generated_at": "2026-11-27T17:00:00+09:00", "record_count": 2,
         "records": [
             {"code": record["code"], "price_jpy": record["price_jpy"],
-             "trading_date": artifact["trading_date"], "price_status": "available"},
-            {"code": "672A", "price_jpy": None, "trading_date": None, "price_status": "not_verified"},
+             "trading_date": artifact["trading_date"], "price_status": "available", "source": "stock-prices/daily/2026-11-27.json#revision=2"},
+            {"code": "672A", "price_jpy": None, "trading_date": None, "price_status": "not_verified", "source": None},
         ],
     }
     read.return_value = response_body
@@ -342,5 +342,8 @@ def test_by_code_preserves_confirmed_dates_and_unverified_rows(api, artifact):
     assert response.json()["records"] == response_body["records"]
     assert response.headers["Cache-Control"] == _NO_STORE
     read.assert_awaited_once_with("stock-prices/by-code/latest.json")
+    filtered = client.get("/stock-prices/by-code/latest", headers=_AUTH, params={"code": record["code"]})
+    assert filtered.json()["records"] == response_body["records"][:1]
+    assert filtered.json()["snapshot_sha256"] == response.json()["snapshot_sha256"]
     response_body["records"][1]["code"] = record["code"]
     assert client.get("/stock-prices/by-code/latest", headers=_AUTH).status_code == 502
