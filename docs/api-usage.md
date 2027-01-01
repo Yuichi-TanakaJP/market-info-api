@@ -1205,6 +1205,8 @@ curl -H "Authorization: Bearer ${EDINET_FINANCIAL_API_KEY}" \
 
 ## 統合株価（所有者向け）
 
+`GET /stock-prices/by-code/latest` は統合株価用の Bearer 認証で、銘柄別の確認済み価格・取引日を返します。未確認銘柄の価格と取引日は `null` です。
+
 サーバーから専用の `STOCK_PRICES_API_KEY` を Bearer token として送ります。`code` は省略できます。
 日付指定はその取引日の現行版を返します。同日中に更新されるため、どちらも `private, no-store` です。
 

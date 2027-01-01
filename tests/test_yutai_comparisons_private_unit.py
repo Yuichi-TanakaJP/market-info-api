@@ -569,6 +569,7 @@ worker.main()
     monkeypatch.setattr(
         service, "_command", lambda mode, key: [sys.executable, str(script), mode, key]
     )
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1]), prepend=os.pathsep)
     monkeypatch.setattr(service, "DEADLINE_SECONDS", 10)
     actual, actual_sha = await production_read_saved("report", sha)
     assert actual == body and actual_sha == digest(body)

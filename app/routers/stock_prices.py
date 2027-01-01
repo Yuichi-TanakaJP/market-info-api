@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 
 from app import config, private_r2
 
@@ -122,3 +122,49 @@ async def daily(trading_date: Annotated[str, Path(pattern=_ISO_DAY)], code: Code
     except ValueError:
         raise HTTPException(422, "invalid trading date") from None
     return await _read_snapshot(f"stock-prices/daily/{requested_date}.json", code, requested_date)
+
+
+class LatestPriceByCode(StockPrice):
+    price_jpy: float | None = Field(default=None, strict=True, gt=0, allow_inf_nan=False)
+    trading_date: str | None = Field(default=None, pattern=_ISO_DAY)
+    price_status: Literal["available", "not_verified"]
+
+    @model_validator(mode="after")
+    def check_price_and_date(self):
+        if self.price_status == "available":
+            if self.price_jpy is None or self.trading_date is None:
+                raise ValueError("available quote needs price and trading date")
+            if date.fromisoformat(self.trading_date).isoformat() != self.trading_date:
+                raise ValueError("invalid trading date")
+        elif self.price_jpy is not None or self.trading_date is not None:
+            raise ValueError("unverified quote must omit price and date")
+        return self
+
+
+class LatestPricesByCode(BaseModel):
+    schema_version: Literal[1]
+    generated_at: AwareDatetime
+    record_count: int = Field(strict=True, ge=1, le=_MAX_RECORDS)
+    records: list[LatestPriceByCode] = Field(min_length=1, max_length=_MAX_RECORDS)
+
+    @model_validator(mode="after")
+    def check_records(self):
+        if len(self.records) != self.record_count or len({r.code for r in self.records}) != self.record_count:
+            raise ValueError("stock price count or unique-code validation failed")
+        return self
+
+
+@router.get("/by-code/latest", response_model=LatestPricesByCode, dependencies=[Depends(require_key)])
+async def latest_by_code() -> LatestPricesByCode:
+    """Read the newest verified quote per code from the unified price namespace."""
+    try:
+        raw = await private_r2.fetch_stock_prices_json("stock-prices/by-code/latest.json")
+        return LatestPricesByCode.model_validate(raw)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "NoSuchKey":
+            raise HTTPException(404, "stock price snapshot not found") from None
+        raise HTTPException(502, "private stock prices unavailable") from None
+    except private_r2.StockPriceStorageNotConfigured:
+        raise HTTPException(503, "private stock price storage is not configured") from None
+    except Exception:
+        raise HTTPException(502, "private stock prices unavailable or invalid") from None

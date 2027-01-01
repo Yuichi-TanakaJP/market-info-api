@@ -1006,3 +1006,7 @@ APP_SOURCE_COMMITを束縛する。識別情報が欠ける・版形式が不正
 Health Centerはproviderの現在の通常traffic・Ready・digest・commitとログを照合し、
 同じ計測の3項目がそろった場合だけ、その通常trafficの実行版未確認を解消する。
 タグ付き検証revision、別Job、SBOM全体、CVEの非該当を保証する観測ではない。
+
+### 銘柄別の統合株価
+
+`GET /stock-prices/by-code/latest` は Private R2 の銘柄別最新版を返します。更新単位は銘柄と取引日です。統合株価 Bearer 認証が必要です。未確認銘柄は `price_status: not_verified` とし、価格と取引日は `null` です。欠落時は 404、保存先未設定時は 503、取得・検証失敗時は 502 です。
